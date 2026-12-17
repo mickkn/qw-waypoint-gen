@@ -30,7 +30,9 @@ It can also still emit Frogbot v2 `map_<name>.qc` files
   `j` (`JUMP_LEDGE`) flags for committed jumps, and one-way teleporter wiring
   (`trigger_teleport` marker → `info_teleport_destination` marker). Jump pads
   (`trigger_push`, both `angle` and `angles` keys) and step-on lifts (`func_plat`, with
-  the `v` flag on the way in) are wired too.
+  the `v` flag on the way in) are wired too. KTX bots never register touching a
+  `trigger_push`, so pads get a marker on top and one in the flight path instead, and
+  each ride is simulated, including pads that push again higher up.
 - **No dead ends**: paths into places the bot could not leave again are removed, so
   every path leads somewhere with a way onwards.
 - **Test-run paths**: every running and jumping path is simulated the way a KTX bot

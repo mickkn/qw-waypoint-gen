@@ -15,17 +15,16 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from qw_waypoint_gen.geom.vector import Vec3, vec3
-from qw_waypoint_gen.models import Entity
 from qw_waypoint_gen.nav.connectivity import escape_hops, find_trap_links, missing_entries
 from qw_waypoint_gen.nav.edges import D_JUMP_LEDGE, D_VERTICAL_PLATFORM, NavEdge
+from qw_waypoint_gen.nav.jump_pads import JumpPad, pad_edges
 from qw_waypoint_gen.nav.lifts import Lift
 from qw_waypoint_gen.nav.markers import Marker
 from qw_waypoint_gen.nav.reliability import without_stuck_paths
 from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_LAVA, CONTENTS_SLIME
 from qw_waypoint_gen.sim.bot_run import BotRunSimulator
 from qw_waypoint_gen.sim.flight import FlightSimulator
-from qw_waypoint_gen.sim.movement import GRAVITY, STEP_HEIGHT, MovementSimulator, MoveResult
+from qw_waypoint_gen.sim.movement import STEP_HEIGHT, MovementSimulator, MoveResult
 
 MAX_PATHS_PER_MARKER = 8
 
@@ -42,6 +41,7 @@ def build_paths(
     sim: MovementSimulator,
     link_distance: float = _DEFAULT_LINK_DISTANCE,
     lifts: Sequence[Lift] = (),
+    pads: Sequence[JumpPad] = (),
     flight: FlightSimulator | None = None,
 ) -> list[Marker]:
     """Build the full path graph and fill each marker's P/D slots.
@@ -55,18 +55,22 @@ def build_paths(
         sim: Movement simulator.
         link_distance: Maximum straight-line distance for ground links.
         lifts: Usable func_plat lifts.
-        flight: Simulator for steering off jump pads; without it pads use the
-            unsteered landing point only, and paths are not test-run.
+        pads: Usable trigger_push jump pads; these need a flight simulator.
+        flight: Simulator for flying off jump pads and test-running paths;
+            without it both are skipped.
 
     Returns:
         list[Marker]: Final marker list (isolated customs removed, indices
         contiguous) with paths filled in.
     """
-    navigable = [m for m in markers if m.nav_pos is not None and not _in_hazard(m)]
+    navigable = [m for m in markers if m.nav_pos is not None and not _is_untouchable(m) and not _in_hazard(m)]
     edges = _classify_edges(navigable, sim, link_distance)
     if flight is not None:
         edges = without_stuck_paths(edges, navigable, BotRunSimulator(sim, flight))
-    forced_edges = _teleport_edges(markers, sim) + _push_edges(navigable, sim, flight)
+    forced_edges = _teleport_edges(markers, sim)
+    if flight is not None:
+        for pad in pads:
+            forced_edges.extend(pad_edges(pad, navigable, sim, flight))
     for lift in lifts:
         forced_edges.extend(_lift_edges(lift, navigable, sim, link_distance))
     edges.extend(forced_edges)
@@ -91,6 +95,11 @@ def _without_dead_ends(edges: list[NavEdge]) -> list[NavEdge]:
     return [e for e in edges if (e.src.index, e.dst.index) not in traps]
 
 
+def _is_untouchable(marker: Marker) -> bool:
+    """Return True for markers a running bot never registers touching."""
+    return marker.airborne or "trigger_push" == marker.classname
+
+
 def _in_hazard(marker: Marker) -> bool:
     """Return True for markers standing in slime or lava."""
     return marker.contents in (CONTENTS_SLIME, CONTENTS_LAVA)
@@ -112,7 +121,7 @@ def _classify_edges(navigable: list[Marker], sim: MovementSimulator, link_distan
     """
     edges: list[NavEdge] = []
     for src in navigable:
-        if src.classname in ("trigger_teleport", "trigger_push"):
+        if "trigger_teleport" == src.classname:
             continue
         neighbors = _nearest_neighbors(src, navigable, link_distance)
         for dst, distance in neighbors:
@@ -168,62 +177,6 @@ def _teleport_edges(markers: list[Marker], sim: MovementSimulator) -> list[NavEd
     return edges
 
 
-_PUSH_SPEED_SCALE = 10.0
-_PUSH_DEFAULT_SPEED = 1000.0
-_VERTICAL_PUSH_RADIUS = 256.0
-_MIN_PUSH_CLIMB = 45.0
-_LANDING_MATCH_RADIUS = 192.0
-
-
-def _push_edges(
-    navigable: list[Marker], sim: MovementSimulator, flight: FlightSimulator | None
-) -> list[NavEdge]:
-    """Create one-way exit edges for trigger_push jump pads.
-
-    The pad's push velocity is movedir * speed * 10. Pads connect to the
-    highest marker a bot can steer onto. When there is none, vertical pads use
-    the highest marker near the flight column and angled pads the marker
-    nearest the unsteered landing point.
-
-    Args:
-        navigable: Markers with nav positions.
-        sim: Movement simulator for ballistic flight.
-        flight: Simulator for steered flight, if available.
-
-    Returns:
-        list[NavEdge]: One edge per resolvable jump pad.
-    """
-    edges: list[NavEdge] = []
-    for marker in navigable:
-        if "trigger_push" != marker.classname or marker.entity is None:
-            continue
-        velocity = _push_velocity(marker.entity)
-        if velocity is None:
-            continue
-        # The trigger center is often below the floor; launch from where the
-        # player stands.
-        start = marker.nav_pos
-        steered = _best_steered_push_target(start, velocity, navigable, flight) if flight is not None else None
-        if steered is not None:
-            target = steered
-        elif velocity.z > 0.0 and abs(velocity.x) < 1.0 and abs(velocity.y) < 1.0:
-            target = _best_vertical_push_target(marker, start, velocity.z, navigable)
-        else:
-            landing = sim.simulate_launch(start, velocity)
-            target = _nearest_marker(landing, navigable, marker) if landing is not None else None
-        if target is None:
-            continue
-        edges.append(
-            NavEdge(
-                src=marker,
-                dst=target,
-                result=MoveResult.WALK,
-                distance=marker.nav_pos.distance_to(target.nav_pos),
-            )
-        )
-    return edges
-
-
 def _lift_edges(lift: Lift, navigable: list[Marker], sim: MovementSimulator, link_distance: float) -> list[NavEdge]:
     """Create the edges onto and off a lift.
 
@@ -243,7 +196,7 @@ def _lift_edges(lift: Lift, navigable: list[Marker], sim: MovementSimulator, lin
     boarding: list[NavEdge] = []
     exits: list[NavEdge] = []
     for marker in navigable:
-        if marker.classname in ("trigger_teleport", "trigger_push"):
+        if "trigger_teleport" == marker.classname:
             continue
         distance = marker.nav_pos.distance_to(lift.bottom)
         if distance <= link_distance and lift.boards_from(marker.nav_pos, sim):
@@ -256,107 +209,6 @@ def _lift_edges(lift: Lift, navigable: list[Marker], sim: MovementSimulator, lin
     boarding.sort(key=_edge_rank)
     exits.sort(key=_edge_rank)
     return boarding[:_MAX_LIFT_LINKS] + exits[:_MAX_LIFT_LINKS]
-
-
-def _push_velocity(entity: Entity) -> Vec3 | None:
-    """Compute the trigger_push launch velocity from its direction and speed.
-
-    The direction is either "angle" (yaw, or -1 up / -2 down) or "angles"
-    (pitch yaw roll), converted like SetMovedir() in subs.qc.
-    """
-    try:
-        speed = float(entity.properties.get("speed", _PUSH_DEFAULT_SPEED))
-    except ValueError:
-        speed = _PUSH_DEFAULT_SPEED
-    try:
-        angle = float(entity.properties.get("angle", "0"))
-    except ValueError:
-        angle = 0.0
-    magnitude = speed * _PUSH_SPEED_SCALE
-    pitch_yaw = _parse_pitch_yaw(entity.properties.get("angles", ""))
-    if "angle" not in entity.properties and pitch_yaw is not None:
-        pitch, yaw = (math.radians(value) for value in pitch_yaw)
-        return vec3(
-            math.cos(pitch) * math.cos(yaw) * magnitude,
-            math.cos(pitch) * math.sin(yaw) * magnitude,
-            -math.sin(pitch) * magnitude,
-        )
-    if -1.0 == angle:
-        return vec3(0.0, 0.0, magnitude)
-    if -2.0 == angle:
-        return vec3(0.0, 0.0, -magnitude)
-    radians = math.radians(angle)
-    return vec3(math.cos(radians) * magnitude, math.sin(radians) * magnitude, 0.0)
-
-
-def _best_steered_push_target(
-    start: Vec3, velocity: Vec3, navigable: list[Marker], flight: FlightSimulator
-) -> Marker | None:
-    """Return the highest marker a bot can steer onto after a pad launch."""
-    if velocity.z <= 0.0:
-        return None
-    apex = start.z + velocity.z * velocity.z / (2.0 * GRAVITY)
-    reach = _VERTICAL_PUSH_RADIUS + math.hypot(velocity.x, velocity.y) * 2.0 * velocity.z / GRAVITY
-    candidates: list[tuple[float, float, int, Marker]] = []
-    for marker in navigable:
-        position = marker.nav_pos
-        if position is None or marker.classname in ("trigger_teleport", "trigger_push"):
-            continue
-        horizontal = math.hypot(position.x - start.x, position.y - start.y)
-        if horizontal <= reach and start.z + _MIN_PUSH_CLIMB < position.z <= apex:
-            candidates.append((-position.z, horizontal, marker.index, marker))
-    candidates.sort(key=lambda entry: entry[:3])
-    return next((m for *_, m in candidates if flight.reaches(start, velocity, m.nav_pos)), None)
-
-
-def _parse_pitch_yaw(angles: str) -> tuple[float, float] | None:
-    """Parse the pitch and yaw of an "angles" key, or None if malformed."""
-    try:
-        pitch, yaw, _ = (float(value) for value in angles.split())
-    except ValueError:
-        return None
-    return pitch, yaw
-
-
-def _best_vertical_push_target(pad: Marker, start: Vec3, vz: float, navigable: list[Marker]) -> Marker | None:
-    """Pick the ledge marker a vertical jump pad is meant to reach."""
-    apex = start.z + vz * vz / (2.0 * 800.0)
-    best: Marker | None = None
-    best_key = (-1e9, -1e9)
-    for candidate in navigable:
-        if candidate is pad or candidate.nav_pos is None:
-            continue
-        if "trigger_push" == candidate.classname:
-            continue
-        dx = candidate.nav_pos.x - start.x
-        dy = candidate.nav_pos.y - start.y
-        horizontal = (dx * dx + dy * dy) ** 0.5
-        if horizontal > _VERTICAL_PUSH_RADIUS:
-            continue
-        z = candidate.nav_pos.z
-        if z <= start.z + _MIN_PUSH_CLIMB or z > apex + 45.0:
-            continue
-        key = (z, -horizontal)
-        if key > best_key:
-            best_key = key
-            best = candidate
-    return best
-
-
-def _nearest_marker(position: Vec3, navigable: list[Marker], exclude: Marker) -> Marker | None:
-    """Return the marker closest to a position within the landing radius."""
-    best: Marker | None = None
-    best_distance = _LANDING_MATCH_RADIUS
-    for candidate in navigable:
-        if candidate is exclude or candidate.nav_pos is None:
-            continue
-        if candidate.classname in ("trigger_teleport", "trigger_push"):
-            continue
-        distance = candidate.nav_pos.distance_to(position)
-        if distance < best_distance:
-            best_distance = distance
-            best = candidate
-    return best
 
 
 def _prune_isolated_customs(markers: list[Marker], edges: list[NavEdge]) -> list[Marker]:

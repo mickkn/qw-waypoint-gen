@@ -54,7 +54,10 @@ class FlightSimulator:
         Returns:
             bool: True when the landing is within walking reach of the target.
         """
-        landing = self.fly(position, velocity, target)
+        return self.accepts(self.fly(position, velocity, target), target)
+
+    def accepts(self, landing: Vec3 | None, target: Vec3) -> bool:
+        """Return True if a player landing here can walk on to the target."""
         if landing is None or landing.distance_to(target) > _LANDING_RADIUS:
             return False
         return MoveResult.WALK == self._movement.classify_move(landing, target)
@@ -63,13 +66,13 @@ class FlightSimulator:
         """Steer towards the target and return the landing origin, if any."""
         for _ in range(int(_MAX_FLIGHT_TIME / FRAME_TIME)):
             if velocity.z <= 0.0:
-                landing = self._landing(position, velocity)
+                landing = self.landing(position, velocity)
                 if landing is not None:
                     return landing
             position, velocity = self.advance(position, velocity, heading_to(position, target))
         return None
 
-    def _landing(self, position: Vec3, velocity: Vec3) -> Vec3 | None:
+    def landing(self, position: Vec3, velocity: Vec3) -> Vec3 | None:
         """Return the standing origin if the next frame touches the floor."""
         trace = self._hull.trace(position, vec3(position.x, position.y, position.z + velocity.z * FRAME_TIME - 1.0))
         if not trace.hit_something() or trace.plane_normal.z < _FLOOR_NORMAL_Z:

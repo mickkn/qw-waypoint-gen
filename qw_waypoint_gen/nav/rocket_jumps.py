@@ -42,7 +42,7 @@ _RELATIVE_YAWS = (180.0, 0.0, 150.0, 210.0)
 _MAX_ENTRIES = 5
 _MAX_SOURCES = 12
 
-_NO_SOURCE_CLASSNAMES = ("trigger_teleport", "trigger_push", "door")
+_EXCLUDED_CLASSNAMES = ("trigger_teleport", "trigger_push", "door")
 
 Graph = dict[int, list[int]]
 
@@ -118,7 +118,7 @@ def _connect(
         Marker | None: The landing marker, or None when no jump is reliable.
     """
     for entry in entries:
-        if entry.nav_pos is None or entry.in_liquid or entry.classname in _NO_SOURCE_CLASSNAMES:
+        if entry.nav_pos is None or entry.in_liquid or _is_excluded(entry):
             continue
         best: tuple[float, Marker, RocketAim] | None = None
         for source in _sources(entry.nav_pos, markers, main_area):
@@ -135,6 +135,11 @@ def _connect(
     return None
 
 
+def _is_excluded(marker: Marker) -> bool:
+    """Return True for markers a rocket jump can neither start nor end at."""
+    return marker.on_jump_pad or marker.classname in _EXCLUDED_CLASSNAMES
+
+
 def _sources(target: Vec3, markers: list[Marker], main_area: set[int]) -> list[Marker]:
     """Return main-area markers a jump to the target could start from."""
     candidates: list[tuple[float, int, Marker]] = []
@@ -142,7 +147,7 @@ def _sources(target: Vec3, markers: list[Marker], main_area: set[int]) -> list[M
         position = marker.nav_pos
         if marker.index not in main_area or position is None or marker.in_liquid:
             continue
-        if marker.classname in _NO_SOURCE_CLASSNAMES:
+        if _is_excluded(marker):
             continue
         climb = target.z - position.z
         distance = math.hypot(target.x - position.x, target.y - position.y)

@@ -151,6 +151,8 @@ class Marker:
         paths: Outgoing path destination marker indices (max 8).
         path_flags: D flag value per path slot.
         rocket_aims: View angles per rocket jump path slot.
+        airborne: True for markers in mid-air, which only flying bots reach.
+        on_jump_pad: True for the markers on and above a jump pad.
     """
 
     index: int
@@ -167,6 +169,8 @@ class Marker:
     paths: list[int] = field(default_factory=list)
     path_flags: dict[int, int] = field(default_factory=dict)
     rocket_aims: dict[int, RocketAim] = field(default_factory=dict)
+    airborne: bool = False
+    on_jump_pad: bool = False
 
 
 def is_deathmatch_entity(entity: Entity) -> bool:

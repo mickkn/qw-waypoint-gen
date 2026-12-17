@@ -14,12 +14,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from qw_waypoint_gen.nav.goals import assign_goals
+from qw_waypoint_gen.nav.jump_pads import build_jump_pads
 from qw_waypoint_gen.nav.lifts import build_lifts
-from qw_waypoint_gen.nav.markers import KTX_MAX_MARKERS
-from qw_waypoint_gen.nav.markers import Marker
-from qw_waypoint_gen.nav.markers import build_custom_markers
-from qw_waypoint_gen.nav.markers import build_entity_markers
-from qw_waypoint_gen.nav.markers import static_solid_models
+from qw_waypoint_gen.nav.markers import (
+    KTX_MAX_MARKERS,
+    Marker,
+    build_custom_markers,
+    build_entity_markers,
+    static_solid_models,
+)
 from qw_waypoint_gen.nav.paths import build_paths
 from qw_waypoint_gen.nav.rocket_jumps import add_rocket_jumps
 from qw_waypoint_gen.nav.zones import assign_zones
@@ -93,14 +96,17 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     flight = FlightSimulator(player_tracer, sim)
 
     entity_markers = build_entity_markers(bsp, sim)
+    pads = build_jump_pads(bsp, entity_markers, sim)
+    fixed_markers = entity_markers + [marker for pad in pads for marker in (pad.ground, pad.air)]
     custom_markers = build_custom_markers(
-        bsp, sim, entity_markers, grid=settings.grid, max_total=settings.max_markers
+        bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers
     )
     markers = build_paths(
-        entity_markers + custom_markers,
+        fixed_markers + custom_markers,
         sim,
         link_distance=settings.link_distance,
         lifts=build_lifts(bsp, entity_markers),
+        pads=pads,
         flight=flight,
     )
     if settings.rocket_jumps:
