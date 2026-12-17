@@ -169,3 +169,14 @@ def test_jump_flag_is_added_where_a_bot_has_to_climb_out_of_a_dip(build_bot: Bui
     kept = without_stuck_paths(edges, [near, far], bot)
     assert 2 == len(kept)
     assert all(edge.flags & D_JUMP_LEDGE for edge in kept)
+
+
+def test_bot_jumps_a_gap_from_the_edge(build_bot: BuildBot) -> None:
+    near = (vec3(-1000.0, -1000.0, -100.0), vec3(100.0, 1000.0, 0.0))
+    far = (vec3(260.0, -1000.0, -100.0), vec3(1000.0, 1000.0, 0.0))
+    pit = (vec3(-1000.0, -1000.0, -400.0), vec3(1000.0, 1000.0, -300.0))
+    bot, movement = build_bot(near, far, pit)
+    start, goal = vec3(-150.0, 0.0, FLOOR), vec3(400.0, 0.0, FLOOR)
+    assert MoveResult.BLOCKED == movement.classify_move(start, goal)
+    assert bot.jumps_gap(start, goal)
+    assert not bot.jumps_gap(start, vec3(-50.0, 0.0, FLOOR))

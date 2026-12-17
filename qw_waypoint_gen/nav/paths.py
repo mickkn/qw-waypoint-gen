@@ -30,6 +30,9 @@ MAX_PATHS_PER_MARKER = 8
 
 _DEFAULT_LINK_DISTANCE = 400.0
 _NEIGHBOR_LIMIT = 24
+# Gaps can be jumped from a run-up, so markers on either side may be further
+# apart than ordinary links; these longer links must be run and jumped.
+_GAP_REACH = 1.5
 _SECTOR_COUNT = 8
 # Keeps lifts from using up the path slots of every marker around them.
 _MAX_LIFT_LINKS = 4
@@ -64,9 +67,10 @@ def build_paths(
         contiguous) with paths filled in.
     """
     navigable = [m for m in markers if m.nav_pos is not None and not _is_untouchable(m) and not _in_hazard(m)]
-    edges = _classify_edges(navigable, sim, link_distance)
-    if flight is not None:
-        edges = without_stuck_paths(edges, navigable, BotRunSimulator(sim, flight))
+    bot = BotRunSimulator(sim, flight) if flight is not None else None
+    edges = _classify_edges(navigable, sim, link_distance, bot)
+    if bot is not None:
+        edges = without_stuck_paths(edges, navigable, bot)
     forced_edges = _teleport_edges(markers, sim)
     if flight is not None:
         for pad in pads:
@@ -105,16 +109,20 @@ def _in_hazard(marker: Marker) -> bool:
     return marker.contents in (CONTENTS_SLIME, CONTENTS_LAVA)
 
 
-def _classify_edges(navigable: list[Marker], sim: MovementSimulator, link_distance: float) -> list[NavEdge]:
+def _classify_edges(
+    navigable: list[Marker], sim: MovementSimulator, link_distance: float, bot: BotRunSimulator | None
+) -> list[NavEdge]:
     """Classify moves between each marker and its nearest neighbors.
 
-    Teleport trigger markers get no ground exits (entering one teleports you)
-    and teleport destinations get no ground entrances (you appear there).
+    Teleport trigger markers get no ground exits (entering one teleports you).
+    Moves a player cannot make from a standstill still count when a bot gets
+    there by running up to a gap and jumping it.
 
     Args:
         navigable: Markers with a valid nav position.
         sim: Movement simulator.
         link_distance: Maximum link distance.
+        bot: Bot movement simulator, if available.
 
     Returns:
         list[NavEdge]: Traversable directed edges.
@@ -123,13 +131,29 @@ def _classify_edges(navigable: list[Marker], sim: MovementSimulator, link_distan
     for src in navigable:
         if "trigger_teleport" == src.classname:
             continue
-        neighbors = _nearest_neighbors(src, navigable, link_distance)
-        for dst, distance in neighbors:
-            result = sim.classify_move(src.nav_pos, dst.nav_pos)
+        reach = link_distance * _GAP_REACH if bot is not None else link_distance
+        for dst, distance in _nearest_neighbors(src, navigable, reach):
+            far = distance > link_distance
+            result = MoveResult.BLOCKED if far else sim.classify_move(src.nav_pos, dst.nav_pos)
+            if MoveResult.BLOCKED == result and _bot_gets_there(src, dst, bot, far):
+                result = MoveResult.JUMP
             if MoveResult.BLOCKED == result:
                 continue
             edges.append(NavEdge(src=src, dst=dst, result=result, distance=distance))
     return edges
+
+
+def _bot_gets_there(src: Marker, dst: Marker, bot: BotRunSimulator | None, far: bool) -> bool:
+    """Return True if a bot running from src arrives at dst.
+
+    Beyond the normal link distance only moves across a gap count, for which
+    there is no nearer marker on the far side to link to instead.
+    """
+    if bot is None or src.in_liquid or dst.in_liquid or src.nav_pos is None or dst.nav_pos is None:
+        return False
+    if far:
+        return bot.jumps_gap(src.nav_pos, dst.nav_pos)
+    return bot.arrives(src.nav_pos, dst.nav_pos, False, liquid_arrives=False)
 
 
 def _nearest_neighbors(src: Marker, navigable: list[Marker], link_distance: float) -> list[tuple[Marker, float]]:

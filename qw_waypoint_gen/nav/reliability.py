@@ -86,11 +86,20 @@ def _score(edge: NavEdge, starts: list[Vec3], bot: BotRunSimulator) -> float:
 
 
 def _success_rate(target: Vec3, starts: list[Vec3], bot: BotRunSimulator, jump_ledge: bool) -> float:
-    """Return the share of starts that arrive, or 0 if the marker itself fails."""
+    """Return the share of starts that arrive, or 0 if the marker itself fails.
+
+    Testing stops once the path can no longer count as reliable, so a lower
+    share is only a lower bound.
+    """
     if not bot.arrives(starts[0], target, jump_ledge):
         return 0.0
-    arrived = sum(bot.arrives(start, target, jump_ledge) for start in starts[1:])
-    return (1 + arrived) / len(starts)
+    allowed_failures = int((1.0 - _MIN_RELIABILITY) * len(starts))
+    failures = 0
+    for start in starts[1:]:
+        failures += not bot.arrives(start, target, jump_ledge)
+        if failures > allowed_failures:
+            break
+    return (len(starts) - failures) / len(starts) if failures <= allowed_failures else 1.0 / len(starts)
 
 
 def _needed(usable: Iterable[Link], reliable: Iterable[Link]) -> set[Link]:

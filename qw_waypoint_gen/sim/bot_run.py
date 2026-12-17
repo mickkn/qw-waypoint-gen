@@ -81,27 +81,48 @@ class BotRunSimulator:
                 positions.append(position)
         return positions
 
-    def arrives(self, start: Vec3, target: Vec3, jump_ledge: bool) -> bool:
+    def jumps_gap(self, start: Vec3, target: Vec3) -> bool:
+        """Return True if a bot reaches the target by jumping a gap on the way.
+
+        Such moves fail the plain movement tests, which jump from the start
+        and not from the edge.
+
+        Args:
+            start: Standing origin where the bot picks the path.
+            target: Standing origin of the next marker.
+
+        Returns:
+            bool: True when the bot arrives dry after at least one jump.
+        """
+        return 0 < self._run_to(start, target, False, False)
+
+    def arrives(self, start: Vec3, target: Vec3, jump_ledge: bool, liquid_arrives: bool = True) -> bool:
         """Return True if a bot running at the target ends up touching it.
 
-        Swimming is not simulated: a run that enters a liquid counts as
-        arriving.
+        Swimming is not simulated: a run that enters a liquid ends there.
 
         Args:
             start: Standing origin where the bot picks the path.
             target: Standing origin of the next marker.
             jump_ledge: Whether the path carries the JUMP_LEDGE flag.
+            liquid_arrives: Whether ending up in a liquid counts as arriving.
 
         Returns:
             bool: False when the bot gets stuck or turns back on the way.
         """
+        return self._run_to(start, target, jump_ledge, liquid_arrives) >= 0
+
+    def _run_to(self, start: Vec3, target: Vec3, jump_ledge: bool, liquid_arrives: bool) -> int:
+        """Run a bot to the target; return the jumps it took, or -1 on failure."""
         position: Vec3 | None = start
         jumps = 0
         for _ in range(_MAX_STEPS):
             if position is None or jumps > _MAX_JUMPS:
-                return False
-            if touches(position, target) or self._movement.is_liquid(position):
-                return True
+                return -1
+            if touches(position, target):
+                return jumps
+            if self._movement.is_liquid(position):
+                return jumps if liquid_arrives else -1
             if jump_ledge and STEP_HEIGHT < target.z - position.z <= _MAX_LEDGE:
                 position = self._jump(position, target)
                 jumps += 1
@@ -111,7 +132,7 @@ class BotRunSimulator:
                 moved = self._jump_across(position, target)
                 jumps += 1
             position = moved
-        return False
+        return -1
 
     def _walk_out(self, marker: Vec3, direction: Vec3) -> Vec3:
         """Walk away from a marker until the edge of its area, a wall or a drop."""

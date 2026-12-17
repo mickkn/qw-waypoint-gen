@@ -86,3 +86,17 @@ def test_pad_hanging_above_the_floor_is_jumped_into() -> None:
     }
     assert all(links[pad.index, air.index] & D_JUMP_LEDGE for pad, air, _ in _used_pads(result))
     assert largest_region(links)
+
+
+def test_ospdm5_red_armor_is_reached_on_foot_by_a_gap_jump() -> None:
+    result = _generate("q1q3ospdm5")
+    armor = next(marker for marker in result.markers if "item_armorInv" == marker.classname)
+    links = [(marker.index, target) for marker in result.markers for target in marker.paths]
+    assert armor.index in largest_region(links)
+    assert not any(marker.rocket_aims for marker in result.markers)
+
+
+def test_ztndm3_red_armor_is_reached_on_foot_by_a_gap_jump() -> None:
+    result = _generate("ztndm3")
+    links = [(marker.index, target) for marker in result.markers for target in marker.paths]
+    assert 7 in largest_region(links)

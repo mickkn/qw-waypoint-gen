@@ -134,7 +134,7 @@ def test_cli_rejects_rocket_jumps_for_frogbot(tmp_path: Path, collision_bsp: byt
     assert not (tmp_path / "out.qc").exists()
 
 
-@pytest.mark.parametrize(("map_name", "item"), [("aerowalk", 2), ("ztndm3", 7), ("ztndm3", 34)])
+@pytest.mark.parametrize(("map_name", "item"), [("aerowalk", 2), ("ztndm3", 34)])
 def test_known_rocket_jump_items_are_found(map_name: str, item: int) -> None:
     bsp = _MAPS_DIR / f"{map_name}.bsp"
     if not bsp.exists():
