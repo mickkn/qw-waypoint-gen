@@ -23,11 +23,16 @@ It can also still emit Frogbot v2 `map_<name>.qc` files
   player collision hull, not render geometry.
 - **QuakeWorld movement simulation**: step-walking with 18-unit stairs, wall sliding
   (PM_FlyMove-style), ballistic jump arcs (270 up / gravity 800 / run 320), fall-height
-  limits, and water volume detection.
+  limits, and water volume detection, including climbing out of pools. `func_wall`
+  brushes collide like world geometry, and deep slime and lava are never crossed.
 - **Custom markers** sampled from floor faces, hull-validated, spaced, and pruned.
 - **Paths**: up to 8 outgoing paths per marker with directional diversity,
   `j` (`JUMP_LEDGE`) flags for committed jumps, and one-way teleporter wiring
-  (`trigger_teleport` marker → `info_teleport_destination` marker).
+  (`trigger_teleport` marker → `info_teleport_destination` marker). Jump pads
+  (`trigger_push`, both `angle` and `angles` keys) and step-on lifts (`func_plat`, with
+  the `v` flag on the way in) are wired too.
+- **No dead ends**: paths into places the bot could not leave again are removed, so
+  every path leads somewhere with a way onwards.
 - **Zones**: connected regions grown over the path graph within engine limits.
 - **Goals**: priority numbering for quad/pent/armor/megahealth/big weapons; KTX's
   built-in default goals (G19-G24) for ammo and weak weapons are left alone.
@@ -101,10 +106,19 @@ Or inject into an `.ent` file with `waypoint/waypoint_map_inject.py`.
 
 Generated waypoints give bots solid basic navigation: full-map coverage, items, spawns,
 and teleporters connected. They will not match hand-tuned files for advanced play —
-rocket jumps, precision jumps, wall strafes, lift timing, shootable/touchable doors,
-and view offsets are deliberately left for manual tuning in the bot editor. Items the simulator cannot connect (e.g. items on narrow beams
-needing `NARROW_PATH` markers) are listed under `unreachable_items` in the summary so
-you know exactly what to hand-fix.
+rocket jumps, precision jumps, wall strafes, button-operated lifts, trains,
+shootable/touchable doors, and view offsets are deliberately left for manual tuning in
+the bot editor.
+
+The JSON summary lists what to hand-fix:
+
+- `unreachable_items`: items with no paths at all (e.g. on narrow beams needing
+  `NARROW_PATH` markers).
+- `items_outside_main_area`: items without a round trip to and from the main area, usually
+  because the way back needs a move the generator does not model. Bots will not
+  be routed to them from the main area.
+- `spawns_outside_main_area`: spawn points without such a round trip. A bot spawning here
+  may be confined to a small area until you add a path out.
 
 ## Design
 
@@ -112,7 +126,7 @@ you know exactly what to hand-fix.
 parsers/     BSP29 reader (entities, planes, faces, clipnodes, models, textures)
 geom/        vector math
 sim/         hull tracer (engine port) + QW movement simulation
-nav/         marker placement, path graph, zones, goals
+nav/         marker placement, lifts, path graph, dead-end removal, zones, goals
 exporters/   KTX <map>.bot emitter and Frogbot map_<name>.qc emitter
 validation/  engine limit checks and generation summary
 ```

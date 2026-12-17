@@ -223,3 +223,88 @@ class HullTracer:
                 dist = plane.normal.dot(point) - plane.dist
             num = node.children[0] if dist >= 0.0 else node.children[1]
         return num
+
+
+@dataclass(frozen=True)
+class SolidModel:
+    """Static solid brush entity (e.g. func_wall) that collides like the world.
+
+    Attributes:
+        tracer: Tracer bound to the submodel's player hull.
+        mins: Lower corner of the region where the player origin can touch it.
+        maxs: Upper corner of the region where the player origin can touch it.
+    """
+
+    tracer: HullTracer
+    mins: Vec3
+    maxs: Vec3
+
+    def overlaps(self, a: Vec3, b: Vec3) -> bool:
+        """Return True if the bounds of segment a-b touch this model's bounds."""
+        return all(
+            min(p, q) <= high and max(p, q) >= low
+            for p, q, low, high in zip(a.as_tuple(), b.as_tuple(), self.mins.as_tuple(), self.maxs.as_tuple())
+        )
+
+
+class CompositeTracer(HullTracer):
+    """World tracer that also collides with static solid brush entities."""
+
+    def __init__(
+        self, clipnodes: list[ClipNode], planes: list[Plane], head_node: int, solids: list[SolidModel]
+    ) -> None:
+        """Initialize the tracer.
+
+        Args:
+            clipnodes: Clipnode array for the player hull.
+            planes: Shared BSP plane table.
+            head_node: Root clipnode index of the world model.
+            solids: Static brush entities to collide with.
+        """
+        super().__init__(clipnodes, planes, head_node)
+        self._solids = solids
+
+    @classmethod
+    def for_player(cls, bsp: QuakeBsp, model_indices: list[int]) -> "CompositeTracer":
+        """Create a player-hull tracer for the world plus static submodels.
+
+        Args:
+            bsp: Parsed BSP file.
+            model_indices: Submodels that are permanently solid.
+
+        Returns:
+            CompositeTracer: Tracer covering the world and the submodels.
+        """
+        bsp.validate_collision_hulls()
+        models, clipnodes, planes = bsp.models(), bsp.clipnodes(), bsp.planes()
+        solids: list[SolidModel] = []
+        for index in model_indices:
+            model = models[index]
+            head = model.head_nodes[HULL_PLAYER]
+            if not 0 <= head < len(clipnodes):
+                continue
+            # The player origin collides outside the brush by the hull extents.
+            solids.append(
+                SolidModel(HullTracer(clipnodes, planes, head), model.mins - PLAYER_MAXS, model.maxs - PLAYER_MINS)
+            )
+        return cls(clipnodes, planes, models[0].head_nodes[HULL_PLAYER], solids)
+
+    def point_contents(self, point: Vec3) -> int:
+        """Return CONTENTS_SOLID inside any solid model, else world contents."""
+        for solid in self._solids:
+            if solid.overlaps(point, point) and solid.tracer.is_solid(point):
+                return CONTENTS_SOLID
+        return super().point_contents(point)
+
+    def trace(self, start: Vec3, end: Vec3) -> Trace:
+        """Trace against the world and all solid models, keeping the first hit."""
+        nearest = super().trace(start, end)
+        for solid in self._solids:
+            if not solid.overlaps(start, end):
+                continue
+            trace = solid.tracer.trace(start, end)
+            if trace.start_solid or trace.fraction < nearest.fraction:
+                nearest = trace
+            if nearest.start_solid:
+                break
+        return nearest

@@ -31,7 +31,16 @@ MAX_JUMP_UP = JUMP_VELOCITY * JUMP_VELOCITY / (2.0 * GRAVITY)
 SAFE_FALL_VELOCITY = 650.0
 SAFE_FALL_HEIGHT = SAFE_FALL_VELOCITY * SAFE_FALL_VELOCITY / (2.0 * GRAVITY)
 
+# Highest climb from the water surface (player origin) onto a ledge. The engine
+# water jump clears ledges up to ~28 units above the surface; 24 plus the 24
+# units between origin and feet keeps a small margin.
+WATER_EXIT_HEIGHT = 48.0
+
 _WALK_STEP = 16.0
+_SURFACE_PROBE_STEP = 8.0
+# Slime and lava shallower than this is treated as walkable floor.
+_HAZARD_DEPTH = 16.0
+_SURFACE_SEARCH_HEIGHT = 2048.0
 _ARRIVE_DISTANCE_SQ = 24.0 * 24.0
 
 
@@ -122,11 +131,17 @@ class MovementSimulator:
             contents=contents,
         )
 
+    def has_clear_line(self, start: Vec3, end: Vec3) -> bool:
+        """Return True if the player hull fits along the straight line start-end."""
+        trace = self._hull.trace(start, end)
+        return not trace.start_solid and not trace.hit_something()
+
     def classify_move(self, start: Vec3, goal: Vec3) -> MoveResult:
         """Classify how a player can move from start to goal.
 
         Both endpoints must be standing origins (or swim positions). Walking
-        is attempted first, then a ballistic jump if walking fails.
+        is attempted first, then a ballistic jump if walking fails. Leaving
+        water is a swim to the surface followed by a climb onto the ledge.
 
         Args:
             start: Starting player origin.
@@ -135,15 +150,38 @@ class MovementSimulator:
         Returns:
             MoveResult: WALK, WALK_WITH_FALL, JUMP, SWIM, or BLOCKED.
         """
-        if self._is_liquid(start) and self._is_liquid(goal):
+        from_liquid = self._is_liquid(start)
+        if from_liquid and self._is_liquid(goal):
             return self._classify_swim(start, goal)
+        if from_liquid:
+            start = self._swim_to_surface(start)
 
         walk = self._try_walk(start, goal)
         if walk is not None:
             return walk
-        if self._try_jump(start, goal):
+        # A running jump needs ground to push off from.
+        if not from_liquid and self._try_jump(start, goal):
             return MoveResult.JUMP
         return MoveResult.BLOCKED
+
+    def _swim_to_surface(self, position: Vec3) -> Vec3:
+        """Swim straight up and return the highest reachable liquid position.
+
+        Args:
+            position: Player origin inside a liquid volume.
+
+        Returns:
+            Vec3: Origin just below the surface, or below whatever solid
+            blocks the way up.
+        """
+        ceiling = self._hull.trace(position, vec3(position.x, position.y, position.z + _SURFACE_SEARCH_HEIGHT))
+        surface = position
+        while surface.z + _SURFACE_PROBE_STEP <= ceiling.end_pos.z:
+            higher = vec3(surface.x, surface.y, surface.z + _SURFACE_PROBE_STEP)
+            if not self._is_liquid(higher):
+                break
+            surface = higher
+        return surface
 
     def _is_liquid(self, position: Vec3) -> bool:
         """Return True if the position is inside a liquid volume."""
@@ -153,12 +191,18 @@ class MovementSimulator:
             CONTENTS_LAVA,
         )
 
+    def _is_hazard(self, position: Vec3) -> bool:
+        """Return True if a player here would wade in slime or lava.
+
+        Ankle-deep pools do not count: oldcrat has a 16-unit lava floor on its
+        main routes and the hand-made KTX file paths straight across it.
+        """
+        shin = vec3(position.x, position.y, position.z - ORIGIN_ABOVE_FLOOR + _HAZARD_DEPTH)
+        return any(self._point.point_contents(p) in (CONTENTS_SLIME, CONTENTS_LAVA) for p in (position, shin))
+
     def _classify_swim(self, start: Vec3, goal: Vec3) -> MoveResult:
         """Classify an underwater move: clear line through non-solid space."""
-        trace = self._hull.trace(start, goal)
-        if trace.start_solid or trace.hit_something():
-            return MoveResult.BLOCKED
-        return MoveResult.SWIM
+        return MoveResult.SWIM if self.has_clear_line(start, goal) else MoveResult.BLOCKED
 
     def _try_walk(self, start: Vec3, goal: Vec3) -> MoveResult | None:
         """Step-walk towards goal; return a result or None if walking fails.
@@ -174,7 +218,7 @@ class MovementSimulator:
 
         for _ in range(max_iterations):
             if _horizontal_distance_sq(position, goal) <= _ARRIVE_DISTANCE_SQ:
-                if abs(position.z - goal.z) <= STEP_HEIGHT + 1.0:
+                if abs(position.z - goal.z) <= STEP_HEIGHT + 1.0 or self._can_swim_to(position, goal):
                     return MoveResult.WALK_WITH_FALL if fell else MoveResult.WALK
                 return None
 
@@ -192,6 +236,12 @@ class MovementSimulator:
             position = moved
         return None
 
+    def _can_swim_to(self, position: Vec3, goal: Vec3) -> bool:
+        """Return True if both points are in liquid with a clear line between."""
+        if not (self._is_liquid(position) and self._is_liquid(goal)):
+            return False
+        return MoveResult.SWIM == self._classify_swim(position, goal)
+
     def _step_move(self, position: Vec3, step: Vec3) -> tuple[Vec3, float] | None:
         """Advance one step with step-up and ground snap.
 
@@ -201,7 +251,8 @@ class MovementSimulator:
 
         Returns:
             tuple[Vec3, float] | None: New origin and drop height, or None if
-            blocked by a wall or hovering over a bottomless drop.
+            blocked by a wall, hovering over a bottomless drop, or stepping
+            into slime or lava.
         """
         target = position + step
         trace = self._hull.trace(position, target)
@@ -215,6 +266,8 @@ class MovementSimulator:
                 return None
             reached = stepped
 
+        if self._is_hazard(reached):
+            return None
         if self._is_liquid(reached):
             return reached, 0.0
 
@@ -226,6 +279,8 @@ class MovementSimulator:
             return None
         drop = max(0.0, reached.z - ground.end_pos.z)
         landed = vec3(ground.end_pos.x, ground.end_pos.y, ground.end_pos.z + 0.25)
+        if self._is_hazard(landed):
+            return None
         return landed, drop
 
     def simulate_launch(self, start: Vec3, velocity: Vec3, max_time: float = 3.0) -> Vec3 | None:
@@ -264,7 +319,10 @@ class MovementSimulator:
         return None
 
     def _step_up_move(self, position: Vec3, target: Vec3, flat_fraction: float) -> Vec3 | None:
-        """Retry a blocked move after an 18-unit step up (stair climbing).
+        """Retry a blocked move after stepping up.
+
+        The step is 18 units on ground (stair climbing) and
+        WATER_EXIT_HEIGHT when swimming (climbing out onto a ledge).
 
         Args:
             position: Current standing origin.
@@ -275,7 +333,8 @@ class MovementSimulator:
             Vec3 | None: Reached position, or None if stepping up gains
             nothing over the flat move.
         """
-        lifted = vec3(position.x, position.y, position.z + STEP_HEIGHT)
+        height = WATER_EXIT_HEIGHT if self._is_liquid(position) else STEP_HEIGHT
+        lifted = vec3(position.x, position.y, position.z + height)
         up_trace = self._hull.trace(position, lifted)
         if up_trace.start_solid:
             return None

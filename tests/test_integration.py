@@ -17,6 +17,7 @@ import pytest
 from qw_waypoint_gen.exporters.frogbot_qc import render_frogbot_qc
 from qw_waypoint_gen.exporters.ktx_bot import render_ktx_bot
 from qw_waypoint_gen.generator import generate_waypoints
+from qw_waypoint_gen.nav.connectivity import find_trap_links
 from qw_waypoint_gen.validation.checks import validate
 
 _SERVER_DIR = Path(__file__).resolve().parents[2] / "mvdsv-ktx-docker-main"
@@ -106,3 +107,12 @@ def test_ktx_bot_matches_reference_numbering(map_name: str) -> None:
     text = render_ktx_bot(result.map_name, result.markers)
     creates = sum(1 for ln in text.splitlines() if ln.startswith("CreateMarker "))
     assert len(result.markers) - entity_count == creates
+
+
+@pytest.mark.parametrize("map_name", ["cmt2", "cmt4", "ctf2m8", "q1q3ospdm5", "ztndm4"])
+def test_no_path_leads_into_a_dead_end(map_name: str) -> None:
+    if not _map_available(map_name):
+        pytest.skip(f"{map_name}.bsp not available")
+    result = generate_waypoints(_MAPS_DIR / f"{map_name}.bsp")
+    assert not find_trap_links((m.index, dst) for m in result.markers for dst in m.paths)
+    assert not validate(result.markers)

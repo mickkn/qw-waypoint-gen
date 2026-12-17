@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from qw_waypoint_gen.geom.vector import Vec3, vec3
 from qw_waypoint_gen.models import Entity
-from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_LAVA, CONTENTS_SLIME, QuakeBsp
+from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_LAVA, CONTENTS_SLIME, BspModel, QuakeBsp
 from qw_waypoint_gen.sim.movement import ORIGIN_ABOVE_FLOOR, GroundInfo, MovementSimulator
 
 # Every classname whose Frogbot spawn function calls AddToQue(), in the same
@@ -182,17 +182,48 @@ def entity_bbox_center(bsp: QuakeBsp, entity: Entity) -> Vec3 | None:
     Returns:
         Vec3 | None: Center of the submodel bounds, or None if unresolvable.
     """
+    model = entity_model(bsp, entity)
+    return None if model is None else model.center()
+
+
+def entity_model(bsp: QuakeBsp, entity: Entity) -> BspModel | None:
+    """Return the submodel of a brush entity, or None if unresolvable."""
+    index = _submodel_index(bsp, entity)
+    return None if index is None else bsp.models()[index]
+
+
+def static_solid_models(bsp: QuakeBsp) -> list[int]:
+    """Return submodel indices of brush entities that are always solid.
+
+    func_wall geometry is not part of the world hull, so without it bots are
+    routed through walls and off floors that only exist as entities.
+
+    Args:
+        bsp: Parsed BSP file.
+
+    Returns:
+        list[int]: Valid submodel indices of deathmatch func_wall entities.
+    """
+    indices: list[int] = []
+    for entity in bsp.entities():
+        if "func_wall" != entity.classname or not is_deathmatch_entity(entity):
+            continue
+        index = _submodel_index(bsp, entity)
+        if index is not None:
+            indices.append(index)
+    return indices
+
+
+def _submodel_index(bsp: QuakeBsp, entity: Entity) -> int | None:
+    """Return the submodel index of a brush entity, or None if unresolvable."""
     model_ref = entity.properties.get("model", "")
     if not model_ref.startswith("*"):
         return None
     try:
-        model_index = int(model_ref[1:])
+        index = int(model_ref[1:])
     except ValueError:
         return None
-    models = bsp.models()
-    if model_index <= 0 or model_index >= len(models):
-        return None
-    return models[model_index].center()
+    return index if 0 < index < len(bsp.models()) else None
 
 
 def build_entity_markers(bsp: QuakeBsp, sim: MovementSimulator) -> list[Marker]:
@@ -369,7 +400,7 @@ def _place_custom(
 
 
 def _floor_samples(bsp: QuakeBsp, grid: float) -> list[Vec3]:
-    """Sample points slightly above upward-facing world surfaces.
+    """Sample points slightly above upward-facing world and func_wall surfaces.
 
     Args:
         bsp: Parsed BSP file.
@@ -379,7 +410,10 @@ def _floor_samples(bsp: QuakeBsp, grid: float) -> list[Vec3]:
         list[Vec3]: Candidate positions at player-origin height.
     """
     samples: list[Vec3] = []
-    for surface in bsp.surfaces(model_index=0):
+    surfaces = bsp.surfaces(model_index=0)
+    for model_index in static_solid_models(bsp):
+        surfaces.extend(bsp.surfaces(model_index=model_index))
+    for surface in surfaces:
         if surface.normal.z < 0.7:
             continue
         texture = surface.texture.lower()

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from qw_waypoint_gen.nav.connectivity import largest_region
 from qw_waypoint_gen.nav.markers import MAX_TOTAL_MARKERS, Marker
 from qw_waypoint_gen.nav.paths import MAX_PATHS_PER_MARKER
 from qw_waypoint_gen.nav.zones import MAX_MARKERS_PER_ZONE, MAX_ZONES
@@ -58,6 +59,7 @@ def _path_problems(markers: list[Marker], index_set: set[int]) -> list[str]:
     """
     problems: list[str] = []
     zoned = {m.index for m in markers if m.zone > 0}
+    with_exit = {m.index for m in markers if m.paths}
     for marker in markers:
         if len(marker.paths) > MAX_PATHS_PER_MARKER:
             problems.append(f"m{marker.index} has {len(marker.paths)} paths (limit {MAX_PATHS_PER_MARKER})")
@@ -67,6 +69,8 @@ def _path_problems(markers: list[Marker], index_set: set[int]) -> list[str]:
             elif dst not in zoned:
                 # KTX route_calc indexes zones[Z_ - 1] on path targets.
                 problems.append(f"m{marker.index} links to unzoned marker m{dst}")
+            elif dst not in with_exit:
+                problems.append(f"m{marker.index} links to dead end m{dst}")
         if marker.paths and 0 == marker.zone:
             problems.append(f"m{marker.index} is routable but has no zone")
     return problems
@@ -95,6 +99,8 @@ def summarize(
         for m in entity_markers
         if not m.paths and m.classname.startswith(("item_", "weapon_"))
     ]
+    main_area = largest_region((m.index, dst) for m in markers for dst in m.paths)
+    outside = [m for m in entity_markers if m.paths and m.index not in main_area]
     return {
         "markers_total": len(markers),
         "markers_entity": len(entity_markers),
@@ -103,6 +109,11 @@ def summarize(
         "paths": path_count,
         "zones": zone_count,
         "goals": goal_count,
+        "markers_main_area": len(main_area),
         "unreachable_items": unreachable_items,
+        "items_outside_main_area": [
+            f"m{m.index} {m.classname}" for m in outside if m.classname.startswith(("item_", "weapon_"))
+        ],
+        "spawns_outside_main_area": [f"m{m.index}" for m in outside if "info_player_deathmatch" == m.classname],
         "problems": validate(markers, max_markers),
     }

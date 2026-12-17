@@ -14,14 +14,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from qw_waypoint_gen.nav.goals import assign_goals
+from qw_waypoint_gen.nav.lifts import build_lifts
 from qw_waypoint_gen.nav.markers import KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.markers import Marker
 from qw_waypoint_gen.nav.markers import build_custom_markers
 from qw_waypoint_gen.nav.markers import build_entity_markers
+from qw_waypoint_gen.nav.markers import static_solid_models
 from qw_waypoint_gen.nav.paths import build_paths
 from qw_waypoint_gen.nav.zones import assign_zones
 from qw_waypoint_gen.parsers.bsp_parser import QuakeBsp
-from qw_waypoint_gen.sim.hull_trace import HULL_PLAYER, HULL_POINT, HullTracer
+from qw_waypoint_gen.sim.hull_trace import HULL_POINT, CompositeTracer, HullTracer
 from qw_waypoint_gen.sim.movement import SAFE_FALL_HEIGHT, MovementSimulator
 
 
@@ -76,7 +78,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     bsp_path = Path(bsp_path)
     bsp = QuakeBsp.load(bsp_path)
     sim = MovementSimulator(
-        player_tracer=HullTracer.for_world_hull(bsp, HULL_PLAYER),
+        player_tracer=CompositeTracer.for_player(bsp, static_solid_models(bsp)),
         point_tracer=HullTracer.for_world_hull(bsp, HULL_POINT),
         max_fall_height=settings.max_fall_height,
     )
@@ -85,7 +87,12 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     custom_markers = build_custom_markers(
         bsp, sim, entity_markers, grid=settings.grid, max_total=settings.max_markers
     )
-    markers = build_paths(entity_markers + custom_markers, sim, link_distance=settings.link_distance)
+    markers = build_paths(
+        entity_markers + custom_markers,
+        sim,
+        link_distance=settings.link_distance,
+        lifts=build_lifts(bsp, entity_markers),
+    )
     zone_count = assign_zones(markers)
     goal_count = assign_goals(markers)
     return GenerationResult(

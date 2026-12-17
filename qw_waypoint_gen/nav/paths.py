@@ -2,8 +2,9 @@
 :File:      nav/paths.py
 
 :Details:   Builds the Frogbot path graph: classifies marker-to-marker moves
-            with the movement simulator, wires teleporters, prunes isolated
-            custom markers, and fills the 8 P-slots per marker with D flags.
+            with the movement simulator, wires teleporters, jump pads and
+            lifts, removes dead ends, prunes isolated custom markers, and fills
+            the 8 P-slots per marker with D flags.
 
 :Date:      2026-11-07
 :Author:    Mick K
@@ -12,22 +13,29 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from qw_waypoint_gen.geom.vector import Vec3, vec3
 from qw_waypoint_gen.models import Entity
+from qw_waypoint_gen.nav.connectivity import escape_hops, find_trap_links, missing_entries
+from qw_waypoint_gen.nav.lifts import Lift
 from qw_waypoint_gen.nav.markers import Marker
 from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_LAVA, CONTENTS_SLIME
 from qw_waypoint_gen.sim.movement import STEP_HEIGHT, MovementSimulator, MoveResult
 
 # Frogbot D path flags (defs.qc), only the ones this generator emits.
 D_JUMP_LEDGE = 1024
+D_VERTICAL_PLATFORM = 2048
 
 MAX_PATHS_PER_MARKER = 8
 
 _DEFAULT_LINK_DISTANCE = 400.0
 _NEIGHBOR_LIMIT = 14
 _SECTOR_COUNT = 8
+# Keeps lifts from using up the path slots of every marker around them.
+_MAX_LIFT_LINKS = 4
+_MAX_REPAIR_ROUNDS = 4
 
 
 @dataclass
@@ -39,29 +47,33 @@ class NavEdge:
         dst: Destination marker.
         result: Movement classification.
         distance: Straight-line distance between nav positions.
+        flags: Extra D flag bits required by this edge.
     """
 
     src: Marker
     dst: Marker
     result: MoveResult
     distance: float
+    flags: int = 0
 
 
 def build_paths(
     markers: list[Marker],
     sim: MovementSimulator,
     link_distance: float = _DEFAULT_LINK_DISTANCE,
+    lifts: Sequence[Lift] = (),
 ) -> list[Marker]:
     """Build the full path graph and fill each marker's P/D slots.
 
-    Steps: classify neighbor moves, wire teleporters, drop custom markers
-    that ended up isolated, renumber, then select up to 8 outgoing paths per
-    marker.
+    Steps: classify neighbor moves, wire teleporters, jump pads and lifts,
+    drop paths into dead ends, select up to 8 outgoing paths per marker, then
+    remove custom markers that ended up isolated and renumber.
 
     Args:
         markers: Entity markers followed by custom markers, index order.
         sim: Movement simulator.
         link_distance: Maximum straight-line distance for ground links.
+        lifts: Usable func_plat lifts.
 
     Returns:
         list[Marker]: Final marker list (isolated customs removed, indices
@@ -70,13 +82,28 @@ def build_paths(
     navigable = [m for m in markers if m.nav_pos is not None and not _in_hazard(m)]
     edges = _classify_edges(navigable, sim, link_distance)
     forced_edges = _teleport_edges(markers, sim) + _push_edges(navigable, sim)
+    for lift in lifts:
+        forced_edges.extend(_lift_edges(lift, navigable, sim, link_distance))
     edges.extend(forced_edges)
 
+    # Dead ends go before slot selection so they do not waste slots, and again
+    # after it because dropping surplus paths can open new one-way regions.
+    edges = _select_edges(_without_dead_ends(edges), forced_edges)
+    edges = _without_dead_ends(edges)
     markers = _prune_isolated_customs(markers, edges)
-    kept_ids = {id(m) for m in markers}
-    edges = [e for e in edges if id(e.src) in kept_ids and id(e.dst) in kept_ids]
-    _fill_path_slots(edges, forced_edges)
+    _write_paths(markers, edges)
     return markers
+
+
+def _links(edges: list[NavEdge]) -> list[tuple[int, int]]:
+    """Return edges as (source index, destination index) pairs."""
+    return [(e.src.index, e.dst.index) for e in edges]
+
+
+def _without_dead_ends(edges: list[NavEdge]) -> list[NavEdge]:
+    """Drop edges that lead into regions a bot cannot leave again."""
+    traps = find_trap_links(_links(edges))
+    return [e for e in edges if (e.src.index, e.dst.index) not in traps]
 
 
 def _in_hazard(marker: Marker) -> bool:
@@ -203,8 +230,46 @@ def _push_edges(navigable: list[Marker], sim: MovementSimulator) -> list[NavEdge
     return edges
 
 
+def _lift_edges(lift: Lift, navigable: list[Marker], sim: MovementSimulator, link_distance: float) -> list[NavEdge]:
+    """Create the edges onto and off a lift.
+
+    Follows the hand-made KTX routes: paths onto the lift carry the
+    VERTICAL_PLATFORM flag so the bot waits for it, paths off it are plain.
+    A lift without both a way on and a way off is left out entirely.
+
+    Args:
+        lift: The lift to connect.
+        navigable: Markers with nav positions.
+        sim: Movement simulator.
+        link_distance: Maximum link distance.
+
+    Returns:
+        list[NavEdge]: Edges using the lift, nearest exits first.
+    """
+    boarding: list[NavEdge] = []
+    exits: list[NavEdge] = []
+    for marker in navigable:
+        if marker.classname in ("trigger_teleport", "trigger_push"):
+            continue
+        distance = marker.nav_pos.distance_to(lift.bottom)
+        if distance <= link_distance and lift.boards_from(marker.nav_pos, sim):
+            boarding.append(NavEdge(marker, lift.marker, MoveResult.WALK, distance, D_VERTICAL_PLATFORM))
+        distance = marker.nav_pos.distance_to(lift.top)
+        if distance <= link_distance and lift.exits_to(marker.nav_pos, sim):
+            exits.append(NavEdge(lift.marker, marker, MoveResult.WALK, distance))
+    if not boarding or not exits:
+        return []
+    boarding.sort(key=_edge_rank)
+    exits.sort(key=_edge_rank)
+    return boarding[:_MAX_LIFT_LINKS] + exits[:_MAX_LIFT_LINKS]
+
+
 def _push_velocity(entity: Entity) -> Vec3 | None:
-    """Compute the trigger_push launch velocity from its angle and speed."""
+    """Compute the trigger_push launch velocity from its direction and speed.
+
+    The direction is either "angle" (yaw, or -1 up / -2 down) or "angles"
+    (pitch yaw roll), converted like SetMovedir() in subs.qc.
+    """
     try:
         speed = float(entity.properties.get("speed", _PUSH_DEFAULT_SPEED))
     except ValueError:
@@ -214,12 +279,29 @@ def _push_velocity(entity: Entity) -> Vec3 | None:
     except ValueError:
         angle = 0.0
     magnitude = speed * _PUSH_SPEED_SCALE
+    pitch_yaw = _parse_pitch_yaw(entity.properties.get("angles", ""))
+    if "angle" not in entity.properties and pitch_yaw is not None:
+        pitch, yaw = (math.radians(value) for value in pitch_yaw)
+        return vec3(
+            math.cos(pitch) * math.cos(yaw) * magnitude,
+            math.cos(pitch) * math.sin(yaw) * magnitude,
+            -math.sin(pitch) * magnitude,
+        )
     if -1.0 == angle:
         return vec3(0.0, 0.0, magnitude)
     if -2.0 == angle:
         return vec3(0.0, 0.0, -magnitude)
     radians = math.radians(angle)
     return vec3(math.cos(radians) * magnitude, math.sin(radians) * magnitude, 0.0)
+
+
+def _parse_pitch_yaw(angles: str) -> tuple[float, float] | None:
+    """Parse the pitch and yaw of an "angles" key, or None if malformed."""
+    try:
+        pitch, yaw, _ = (float(value) for value in angles.split())
+    except ValueError:
+        return None
+    return pitch, yaw
 
 
 def _best_vertical_push_target(pad: Marker, start: Vec3, vz: float, navigable: list[Marker]) -> Marker | None:
@@ -290,64 +372,89 @@ def _prune_isolated_customs(markers: list[Marker], edges: list[NavEdge]) -> list
     return kept
 
 
-def _fill_path_slots(edges: list[NavEdge], forced_edges: list[NavEdge]) -> None:
-    """Select up to 8 outgoing paths per marker and set D flags.
+def _select_edges(edges: list[NavEdge], forced_edges: list[NavEdge]) -> list[NavEdge]:
+    """Select up to 8 outgoing edges per marker.
 
-    Forced edges (teleporters, jump pads) are always kept first. Remaining
-    slots are filled by preference (walk before jump, near before far) with
-    directional diversity so all 8 slots do not point the same way.
+    The edge that leads back to the main area is kept first, then forced edges
+    (teleporters, jump pads, lifts) and edges that are the only way into some
+    area. Remaining slots are filled by preference (walk before jump, near
+    before far) with directional diversity so all 8 slots do not point the
+    same way.
 
     Args:
         edges: All candidate edges (including forced edges).
-        forced_edges: The forced teleporter/jump-pad edges.
+        forced_edges: The forced teleporter/jump-pad/lift edges.
+
+    Returns:
+        list[NavEdge]: Selected edges, grouped by source in slot order.
     """
-    teleport_ids = {(id(e.src), id(e.dst)) for e in forced_edges}
+    hops = set(escape_hops(_links(edges)).items())
+    required = set(_links(forced_edges)) | hops
+    selected = _trim_to_slots(edges, hops, required)
+    for _ in range(_MAX_REPAIR_ROUNDS):
+        missing = missing_entries(_links(edges), _links(selected))
+        if missing <= required:
+            break
+        required |= missing
+        selected = _trim_to_slots(edges, hops, required)
+    return selected
+
+
+def _trim_to_slots(
+    edges: list[NavEdge], hops: set[tuple[int, int]], required: set[tuple[int, int]]
+) -> list[NavEdge]:
+    """Fill every marker's slots once, required links first.
+
+    Args:
+        edges: All candidate edges.
+        hops: Links leading back to the main area; these outrank all others.
+        required: Links to keep if at all possible, including the hops.
+
+    Returns:
+        list[NavEdge]: Selected edges, grouped by source in slot order.
+    """
     outgoing: dict[int, list[NavEdge]] = {}
-    marker_by_id: dict[int, Marker] = {}
     for edge in edges:
-        outgoing.setdefault(id(edge.src), []).append(edge)
-        marker_by_id[id(edge.src)] = edge.src
+        outgoing.setdefault(edge.src.index, []).append(edge)
 
-    for src_id, candidates in outgoing.items():
-        src = marker_by_id[src_id]
-        src.paths = []
-        src.path_flags = {}
+    selected: list[NavEdge] = []
+    for candidates in outgoing.values():
+        candidates.sort(key=_edge_rank)
+        first = [e for e in candidates if (e.src.index, e.dst.index) in required]
+        first.sort(key=lambda e: (e.src.index, e.dst.index) not in hops)
+        optional = [e for e in candidates if (e.src.index, e.dst.index) not in required]
+        selected.extend(_pick_slots(first, optional))
+    return selected
 
-        forced = [e for e in candidates if (id(e.src), id(e.dst)) in teleport_ids]
-        optional = [e for e in candidates if (id(e.src), id(e.dst)) not in teleport_ids]
-        optional.sort(key=_edge_rank)
 
-        chosen: list[NavEdge] = list(forced[:MAX_PATHS_PER_MARKER])
-        used_sectors: set[int] = set()
-        deferred: list[NavEdge] = []
-        seen_dst: set[int] = {id(e.dst) for e in chosen}
+def _pick_slots(required: list[NavEdge], optional: list[NavEdge]) -> list[NavEdge]:
+    """Fill one marker's slots: required edges, new directions, then the rest."""
+    used_sectors: set[int] = set()
+    diverse: list[NavEdge] = []
+    deferred: list[NavEdge] = []
+    for edge in optional:
+        sector = _direction_sector(edge)
+        (deferred if sector in used_sectors else diverse).append(edge)
+        used_sectors.add(sector)
 
-        for edge in optional:
-            if len(chosen) >= MAX_PATHS_PER_MARKER:
-                break
-            if id(edge.dst) in seen_dst:
-                continue
-            sector = _direction_sector(edge)
-            if sector in used_sectors:
-                deferred.append(edge)
-                continue
-            used_sectors.add(sector)
-            seen_dst.add(id(edge.dst))
-            chosen.append(edge)
+    chosen: dict[int, NavEdge] = {}
+    for edge in required + diverse + deferred:
+        if len(chosen) >= MAX_PATHS_PER_MARKER:
+            break
+        chosen.setdefault(edge.dst.index, edge)
+    return list(chosen.values())
 
-        for edge in deferred:
-            if len(chosen) >= MAX_PATHS_PER_MARKER:
-                break
-            if id(edge.dst) in seen_dst:
-                continue
-            seen_dst.add(id(edge.dst))
-            chosen.append(edge)
 
-        for slot, edge in enumerate(chosen):
-            src.paths.append(edge.dst.index)
-            flags = _path_flags(edge)
-            if flags:
-                src.path_flags[slot] = flags
+def _write_paths(markers: list[Marker], edges: list[NavEdge]) -> None:
+    """Store the selected edges in each marker's path and flag slots."""
+    for marker in markers:
+        marker.paths = []
+        marker.path_flags = {}
+    for edge in edges:
+        flags = _path_flags(edge)
+        if flags:
+            edge.src.path_flags[len(edge.src.paths)] = flags
+        edge.src.paths.append(edge.dst.index)
 
 
 def _edge_rank(edge: NavEdge) -> tuple[int, float]:
@@ -380,5 +487,5 @@ def _path_flags(edge: NavEdge) -> int:
     if MoveResult.JUMP == edge.result:
         dz = edge.dst.nav_pos.z - edge.src.nav_pos.z
         if dz > STEP_HEIGHT:
-            return D_JUMP_LEDGE
-    return 0
+            return edge.flags | D_JUMP_LEDGE
+    return edge.flags
