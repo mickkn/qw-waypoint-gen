@@ -17,6 +17,7 @@ from qw_waypoint_gen.geom.vector import Vec3, vec3
 from qw_waypoint_gen.models import Entity
 from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_LAVA, CONTENTS_SLIME, BspModel, QuakeBsp
 from qw_waypoint_gen.sim.movement import ORIGIN_ABOVE_FLOOR, GroundInfo, MovementSimulator
+from qw_waypoint_gen.sim.rocket_jump import RocketAim
 
 # Every classname whose Frogbot spawn function calls AddToQue(), in the same
 # set the waypoint_map_inject.py tool uses for index counting. Order of marker
@@ -138,6 +139,7 @@ class Marker:
         marker_type: T flag bits to emit.
         paths: Outgoing path destination marker indices (max 8).
         path_flags: D flag value per path slot.
+        rocket_aims: View angles per rocket jump path slot.
     """
 
     index: int
@@ -153,6 +155,7 @@ class Marker:
     marker_type: int = 0
     paths: list[int] = field(default_factory=list)
     path_flags: dict[int, int] = field(default_factory=dict)
+    rocket_aims: dict[int, RocketAim] = field(default_factory=dict)
 
 
 def is_deathmatch_entity(entity: Entity) -> bool:

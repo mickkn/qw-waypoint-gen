@@ -70,13 +70,21 @@ def _write(out_path: Path, result: GenerationResult, fmt: OutputFormat) -> None:
         write_frogbot_qc(out_path, result.map_name, result.markers)
 
 
-def _settings(grid: float, link_distance: float, max_fall: float, fmt: OutputFormat) -> GenerationSettings:
+_ROCKET_JUMPS_HELP = "Experimental, KTX only: add rocket jumps to items that cannot be reached on foot."
+
+
+def _settings(
+    grid: float, link_distance: float, max_fall: float, fmt: OutputFormat, rocket_jumps: bool
+) -> GenerationSettings:
     """Build generation settings for the target format."""
+    if rocket_jumps and OutputFormat.KTX != fmt:
+        raise typer.BadParameter("rocket jumps need the ktx output format", param_hint="--rocket-jumps")
     return GenerationSettings(
         grid=grid,
         link_distance=link_distance,
         max_fall_height=max_fall,
         max_markers=_MAX_MARKERS[fmt],
+        rocket_jumps=rocket_jumps,
     )
 
 
@@ -120,9 +128,10 @@ def generate(
     grid: float = typer.Option(128.0, help="Floor sampling grid spacing (map units)."),
     link_distance: float = typer.Option(400.0, help="Maximum path link distance."),
     max_fall: float = typer.Option(SAFE_FALL_HEIGHT, help="Maximum fall height allowed on paths."),
+    rocket_jumps: bool = typer.Option(False, "--rocket-jumps", help=_ROCKET_JUMPS_HELP),
 ) -> None:
     """Generate a KTX <map>.bot (default) or Frogbot map_<map>.qc file from a compiled BSP."""
-    summary = _generate_one(bsp_file, out, _settings(grid, link_distance, max_fall, fmt), fmt)
+    summary = _generate_one(bsp_file, out, _settings(grid, link_distance, max_fall, fmt, rocket_jumps), fmt)
     typer.echo(json.dumps(summary, indent=2))
     if summary["problems"]:
         raise typer.Exit(code=1)
@@ -137,6 +146,7 @@ def batch(
     grid: float = typer.Option(128.0, help="Floor sampling grid spacing (map units)."),
     link_distance: float = typer.Option(400.0, help="Maximum path link distance."),
     max_fall: float = typer.Option(SAFE_FALL_HEIGHT, help="Maximum fall height allowed on paths."),
+    rocket_jumps: bool = typer.Option(False, "--rocket-jumps", help=_ROCKET_JUMPS_HELP),
     workers: int = typer.Option(0, min=0, help="Worker processes; 0 uses CPU count minus one, 1 runs sequentially."),
 ) -> None:
     """Generate waypoint files for every .bsp in a directory.
@@ -144,7 +154,7 @@ def batch(
     Existing files (e.g. hand-made .bot files shipped with KTX) are kept unless
     --overwrite is given.
     """
-    settings = _settings(grid, link_distance, max_fall, fmt)
+    settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps)
     report: dict[str, object] = {}
     jobs: list[tuple[Path, Path]] = []
     for bsp_file in sorted(maps_dir.glob("*.bsp")):

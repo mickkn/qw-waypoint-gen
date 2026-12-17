@@ -117,6 +117,11 @@ def missing_entries(links: Iterable[tuple[int, int]], kept: Iterable[tuple[int, 
     return entries
 
 
+def reachable_from(graph: Graph, starts: set[int]) -> set[int]:
+    """Return every node reachable from the start nodes, starts included."""
+    return set(_walk_order(graph, sorted(starts)))
+
+
 def largest_region(links: Iterable[tuple[int, int]]) -> set[int]:
     """Return the largest set of nodes that can all reach each other."""
     all_links = set(links)

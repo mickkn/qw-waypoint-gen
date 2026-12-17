@@ -77,6 +77,12 @@ def assign_goals(markers: list[Marker]) -> int:
     return next_goal
 
 
+def goal_rank(marker: Marker) -> int:
+    """Return the desirability rank of an item; lower is better."""
+    key = _goal_class(marker)
+    return len(GOAL_RANKING) if key is None else GOAL_RANKING.index(key)
+
+
 def _goal_class(marker: Marker) -> str | None:
     """Return the ranking key for a marker, or None if it gets no goal."""
     if marker.entity is None or marker.nav_pos is None:

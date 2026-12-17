@@ -78,6 +78,7 @@ Options:
 | `--grid`          | 128     | Floor sampling grid spacing (map units)       |
 | `--link-distance` | 400     | Maximum straight-line path link distance      |
 | `--max-fall`      | ~264    | Maximum fall height allowed on paths          |
+| `--rocket-jumps`  | off     | Experimental, `ktx` only: add rocket jumps to items that cannot be reached on foot |
 | `--workers`       | 0       | Batch only: process count; 0 = automatic, 1 = sequential |
 
 `generate` prints a JSON summary (marker/path/zone/goal counts, unreachable items,
@@ -93,6 +94,21 @@ routes in deathmatch (not CTF or race). Once the file is in place, change map an
 To refine a generated route, use KTX's in-game bot editor (`set k_fb_options 2`, editor
 mode) and save over the generated file.
 
+### Rocket jumps (experimental)
+
+`--rocket-jumps` adds rocket jumps to items that bots cannot otherwise reach, such as the
+red armor on aerowalk. Each jump is simulated the way KTX performs it (run, jump and
+fire in the same frame, then steer towards the target) and is only kept if it lands from
+at least 75% of the positions where KTX may trigger it. Items without a way back on foot
+are skipped.
+
+- Bots only rocket jump above skill 5 (`k_fbskill_use_rocketjumps`), during a match, with a
+  rocket launcher, a rocket, and enough health and armor to survive the blast.
+- The simulation lands 108 of the 110 testable jumps in the hand-made KTX files, but
+  generated jumps should still be checked on a live server. They are listed under
+  `rocket_jumps` in the summary.
+- KTX's per-path firing delay has no effect in 1.47, so jumps that need one are not found.
+
 ## Using the output with Frogbot (`--format frogbot`)
 
 1. Copy `map_<name>.qc` into `quake-frogbots/src/maps/`.
@@ -106,7 +122,7 @@ Or inject into an `.ent` file with `waypoint/waypoint_map_inject.py`.
 
 Generated waypoints give bots solid basic navigation: full-map coverage, items, spawns,
 and teleporters connected. They will not match hand-tuned files for advanced play —
-rocket jumps, precision jumps, wall strafes, button-operated lifts, trains,
+rocket jump shortcuts, precision jumps, wall strafes, button-operated lifts, trains,
 shootable/touchable doors, and view offsets are deliberately left for manual tuning in
 the bot editor.
 
@@ -125,8 +141,9 @@ The JSON summary lists what to hand-fix:
 ```text
 parsers/     BSP29 reader (entities, planes, faces, clipnodes, models, textures)
 geom/        vector math
-sim/         hull tracer (engine port) + QW movement simulation
-nav/         marker placement, lifts, path graph, dead-end removal, zones, goals
+sim/         hull tracer (engine port) + QW movement, flight and rocket jump simulation
+nav/         marker placement, lifts, path graph, dead-end removal, rocket jumps,
+             zones, goals
 exporters/   KTX <map>.bot emitter and Frogbot map_<name>.qc emitter
 validation/  engine limit checks and generation summary
 ```

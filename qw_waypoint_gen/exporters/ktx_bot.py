@@ -70,7 +70,8 @@ def render_ktx_bot(map_name: str, markers: list[Marker]) -> str:
 
     Layout follows the files KTX ships: a CreateMarker line per custom marker
     in index order, then per marker SetGoal, SetZone, and each SetMarkerPath
-    immediately followed by its SetMarkerPathFlags, then SetMarkerFlag.
+    immediately followed by its SetMarkerPathFlags and rocket jump angles,
+    then SetMarkerFlag.
 
     Args:
         map_name: Map name (lowercase BSP stem).
@@ -125,6 +126,11 @@ def _marker_lines(marker: Marker) -> list[str]:
         letters = encode_path_flags(marker.path_flags.get(slot, 0))
         if letters:
             out.append(f"SetMarkerPathFlags {marker.index} {slot} {letters}")
+        aim = marker.rocket_aims.get(slot)
+        if aim is not None:
+            # Must follow the flags, which reset the angles. The last field is
+            # a firing delay that KTX 1.47 stores but never applies.
+            out.append(f"SetRocketJumpPathFields {marker.index} {slot} {aim.pitch:.1f} {aim.yaw:.1f} 0")
     marker_letters = encode_marker_flags(marker.marker_type)
     if marker_letters:
         out.append(f"SetMarkerFlag {marker.index} {marker_letters}")

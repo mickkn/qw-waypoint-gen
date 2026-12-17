@@ -21,10 +21,13 @@ from qw_waypoint_gen.nav.markers import build_custom_markers
 from qw_waypoint_gen.nav.markers import build_entity_markers
 from qw_waypoint_gen.nav.markers import static_solid_models
 from qw_waypoint_gen.nav.paths import build_paths
+from qw_waypoint_gen.nav.rocket_jumps import add_rocket_jumps
 from qw_waypoint_gen.nav.zones import assign_zones
 from qw_waypoint_gen.parsers.bsp_parser import QuakeBsp
+from qw_waypoint_gen.sim.flight import FlightSimulator
 from qw_waypoint_gen.sim.hull_trace import HULL_POINT, CompositeTracer, HullTracer
 from qw_waypoint_gen.sim.movement import SAFE_FALL_HEIGHT, MovementSimulator
+from qw_waypoint_gen.sim.rocket_jump import RocketJumpSimulator
 
 
 @dataclass(frozen=True)
@@ -36,12 +39,14 @@ class GenerationSettings:
         link_distance: Maximum straight-line path link distance.
         max_fall_height: Falls beyond this are not linked.
         max_markers: Total marker cap (KTX 300, Frogbot QuakeC 350).
+        rocket_jumps: Add rocket jumps to items that cannot be reached on foot.
     """
 
     grid: float = 128.0
     link_distance: float = 400.0
     max_fall_height: float = SAFE_FALL_HEIGHT
     max_markers: int = KTX_MAX_MARKERS
+    rocket_jumps: bool = False
 
 
 @dataclass
@@ -77,11 +82,15 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
 
     bsp_path = Path(bsp_path)
     bsp = QuakeBsp.load(bsp_path)
+    player_tracer = CompositeTracer.for_player(bsp, static_solid_models(bsp))
+    point_tracer = HullTracer.for_world_hull(bsp, HULL_POINT)
     sim = MovementSimulator(
-        player_tracer=CompositeTracer.for_player(bsp, static_solid_models(bsp)),
-        point_tracer=HullTracer.for_world_hull(bsp, HULL_POINT),
+        player_tracer=player_tracer,
+        point_tracer=point_tracer,
         max_fall_height=settings.max_fall_height,
     )
+
+    flight = FlightSimulator(player_tracer, sim)
 
     entity_markers = build_entity_markers(bsp, sim)
     custom_markers = build_custom_markers(
@@ -92,7 +101,10 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         sim,
         link_distance=settings.link_distance,
         lifts=build_lifts(bsp, entity_markers),
+        flight=flight,
     )
+    if settings.rocket_jumps:
+        add_rocket_jumps(markers, sim, RocketJumpSimulator(point_tracer, flight))
     zone_count = assign_zones(markers)
     goal_count = assign_goals(markers)
     return GenerationResult(

@@ -100,6 +100,7 @@ def summarize(
         if not m.paths and m.classname.startswith(("item_", "weapon_"))
     ]
     main_area = largest_region((m.index, dst) for m in markers for dst in m.paths)
+    by_index = {m.index: m for m in markers}
     outside = [m for m in entity_markers if m.paths and m.index not in main_area]
     return {
         "markers_total": len(markers),
@@ -113,6 +114,11 @@ def summarize(
         "unreachable_items": unreachable_items,
         "items_outside_main_area": [
             f"m{m.index} {m.classname}" for m in outside if m.classname.startswith(("item_", "weapon_"))
+        ],
+        "rocket_jumps": [
+            f"m{m.index} -> m{m.paths[slot]} {by_index[m.paths[slot]].classname}"
+            for m in markers
+            for slot in m.rocket_aims
         ],
         "spawns_outside_main_area": [f"m{m.index}" for m in outside if "info_player_deathmatch" == m.classname],
         "problems": validate(markers, max_markers),
