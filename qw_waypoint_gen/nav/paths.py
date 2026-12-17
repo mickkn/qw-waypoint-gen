@@ -14,49 +14,27 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
 
 from qw_waypoint_gen.geom.vector import Vec3, vec3
 from qw_waypoint_gen.models import Entity
 from qw_waypoint_gen.nav.connectivity import escape_hops, find_trap_links, missing_entries
+from qw_waypoint_gen.nav.edges import D_JUMP_LEDGE, D_VERTICAL_PLATFORM, NavEdge
 from qw_waypoint_gen.nav.lifts import Lift
 from qw_waypoint_gen.nav.markers import Marker
+from qw_waypoint_gen.nav.reliability import without_stuck_paths
 from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_LAVA, CONTENTS_SLIME
+from qw_waypoint_gen.sim.bot_run import BotRunSimulator
 from qw_waypoint_gen.sim.flight import FlightSimulator
 from qw_waypoint_gen.sim.movement import GRAVITY, STEP_HEIGHT, MovementSimulator, MoveResult
-
-# Frogbot D path flags (defs.qc), only the ones this generator emits.
-D_ROCKET_JUMP = 512
-D_JUMP_LEDGE = 1024
-D_VERTICAL_PLATFORM = 2048
 
 MAX_PATHS_PER_MARKER = 8
 
 _DEFAULT_LINK_DISTANCE = 400.0
-_NEIGHBOR_LIMIT = 14
+_NEIGHBOR_LIMIT = 24
 _SECTOR_COUNT = 8
 # Keeps lifts from using up the path slots of every marker around them.
 _MAX_LIFT_LINKS = 4
 _MAX_REPAIR_ROUNDS = 4
-
-
-@dataclass
-class NavEdge:
-    """Directed traversal candidate between two markers.
-
-    Attributes:
-        src: Source marker.
-        dst: Destination marker.
-        result: Movement classification.
-        distance: Straight-line distance between nav positions.
-        flags: Extra D flag bits required by this edge.
-    """
-
-    src: Marker
-    dst: Marker
-    result: MoveResult
-    distance: float
-    flags: int = 0
 
 
 def build_paths(
@@ -68,7 +46,7 @@ def build_paths(
 ) -> list[Marker]:
     """Build the full path graph and fill each marker's P/D slots.
 
-    Steps: classify neighbor moves, wire teleporters, jump pads and lifts,
+    Steps: classify neighbor moves, drop the ones bots get stuck on, wire teleporters, jump pads and lifts,
     drop paths into dead ends, select up to 8 outgoing paths per marker, then
     remove custom markers that ended up isolated and renumber.
 
@@ -78,7 +56,7 @@ def build_paths(
         link_distance: Maximum straight-line distance for ground links.
         lifts: Usable func_plat lifts.
         flight: Simulator for steering off jump pads; without it pads use the
-            unsteered landing point only.
+            unsteered landing point only, and paths are not test-run.
 
     Returns:
         list[Marker]: Final marker list (isolated customs removed, indices
@@ -86,6 +64,8 @@ def build_paths(
     """
     navigable = [m for m in markers if m.nav_pos is not None and not _in_hazard(m)]
     edges = _classify_edges(navigable, sim, link_distance)
+    if flight is not None:
+        edges = without_stuck_paths(edges, navigable, BotRunSimulator(sim, flight))
     forced_edges = _teleport_edges(markers, sim) + _push_edges(navigable, sim, flight)
     for lift in lifts:
         forced_edges.extend(_lift_edges(lift, navigable, sim, link_distance))

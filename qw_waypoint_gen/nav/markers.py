@@ -104,6 +104,17 @@ NAVIGABLE_CLASSNAMES = (
     "item_artifact_super_damage",
 )
 
+# These boxes span 0..32 from their origin instead of being centered on it, and
+# bots head for the center (items.qc setsize, KTX PlaceItemFB).
+CORNER_ORIGIN_CLASSNAMES = (
+    "item_health",
+    "item_shells",
+    "item_spikes",
+    "item_rockets",
+    "item_cells",
+)
+_CORNER_TO_CENTER = vec3(16.0, 16.0, 0.0)
+
 NOT_IN_DEATHMATCH = 2048
 
 _MIN_MARKER_SPACING = 100.0
@@ -264,7 +275,8 @@ def build_entity_markers(bsp: QuakeBsp, sim: MovementSimulator) -> list[Marker]:
 
         marker = Marker(index=index, classname=runtime_class, info_pos=info_pos, entity=entity)
         if entity.classname in NAVIGABLE_CLASSNAMES:
-            ground = _snap_entity(sim, info_pos)
+            is_corner = entity.classname in CORNER_ORIGIN_CLASSNAMES
+            ground = _snap_entity(sim, info_pos + _CORNER_TO_CENTER if is_corner else info_pos)
             if ground is not None:
                 marker.nav_pos = ground.origin
                 marker.in_liquid = ground.in_liquid

@@ -15,9 +15,10 @@ from collections.abc import Iterator
 
 from qw_waypoint_gen.geom.vector import Vec3, vec3
 from qw_waypoint_gen.nav.connectivity import largest_region, reachable_from
+from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
 from qw_waypoint_gen.nav.goals import goal_rank
 from qw_waypoint_gen.nav.markers import Marker
-from qw_waypoint_gen.nav.paths import D_ROCKET_JUMP, MAX_PATHS_PER_MARKER
+from qw_waypoint_gen.nav.paths import MAX_PATHS_PER_MARKER
 from qw_waypoint_gen.sim.movement import STEP_HEIGHT, MovementSimulator
 from qw_waypoint_gen.sim.rocket_jump import RocketAim, RocketJumpSimulator
 

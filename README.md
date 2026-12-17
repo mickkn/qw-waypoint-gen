@@ -33,6 +33,10 @@ It can also still emit Frogbot v2 `map_<name>.qc` files
   the `v` flag on the way in) are wired too.
 - **No dead ends**: paths into places the bot could not leave again are removed, so
   every path leads somewhere with a way onwards.
+- **Test-run paths**: every running and jumping path is simulated the way a KTX bot
+  follows it: straight at the target, turning at the edge of a marker instead of its
+  middle, and jumping only when KTX does. Paths a bot gets stuck on are dropped, and
+  paths that fail from some positions are kept only where there is no other connection.
 - **Zones**: connected regions grown over the path graph within engine limits.
 - **Goals**: priority numbering for quad/pent/armor/megahealth/big weapons; KTX's
   built-in default goals (G19-G24) for ammo and weak weapons are left alone.
@@ -141,9 +145,10 @@ The JSON summary lists what to hand-fix:
 ```text
 parsers/     BSP29 reader (entities, planes, faces, clipnodes, models, textures)
 geom/        vector math
-sim/         hull tracer (engine port) + QW movement, flight and rocket jump simulation
-nav/         marker placement, lifts, path graph, dead-end removal, rocket jumps,
-             zones, goals
+sim/         hull tracer (engine port) + QW movement, flight, KTX bot and rocket jump
+             simulation
+nav/         marker placement, lifts, path graph, dead-end and stuck-path removal,
+             rocket jumps, zones, goals
 exporters/   KTX <map>.bot emitter and Frogbot map_<name>.qc emitter
 validation/  engine limit checks and generation summary
 ```

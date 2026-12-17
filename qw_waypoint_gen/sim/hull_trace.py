@@ -75,6 +75,9 @@ class HullTracer:
         self._clipnodes = clipnodes
         self._planes = planes
         self._head_node = head_node
+        # Plane and children per node, flattened for the point lookup below,
+        # which is by far the most frequent query.
+        self._nodes = [_flat_node(node, planes[node.plane_num]) for node in clipnodes]
 
     @classmethod
     def for_world_hull(cls, bsp: QuakeBsp, hull: int = HULL_PLAYER) -> "HullTracer":
@@ -102,16 +105,7 @@ class HullTracer:
         Returns:
             int: CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, etc.
         """
-        num = self._head_node
-        while num >= 0:
-            node = self._clipnodes[num]
-            plane = self._planes[node.plane_num]
-            if plane.type_id < 3:
-                dist = point.as_tuple()[plane.type_id] - plane.dist
-            else:
-                dist = plane.normal.dot(point) - plane.dist
-            num = node.children[0] if dist >= 0.0 else node.children[1]
-        return num
+        return self._contents_at(self._head_node, point)
 
     def is_solid(self, point: Vec3) -> bool:
         """Return True if the point is inside solid space."""
@@ -213,15 +207,14 @@ class HullTracer:
         return False
 
     def _contents_at(self, num: int, point: Vec3) -> int:
-        """Return contents for a point starting from an arbitrary node."""
+        """Return the contents at a point, descending from the given node."""
+        position = point.as_tuple()
+        x, y, z = position
+        nodes = self._nodes
         while num >= 0:
-            node = self._clipnodes[num]
-            plane = self._planes[node.plane_num]
-            if plane.type_id < 3:
-                dist = point.as_tuple()[plane.type_id] - plane.dist
-            else:
-                dist = plane.normal.dot(point) - plane.dist
-            num = node.children[0] if dist >= 0.0 else node.children[1]
+            axis, nx, ny, nz, dist, front, back = nodes[num]
+            along = position[axis] if axis < 3 else nx * x + ny * y + nz * z
+            num = front if along >= dist else back
         return num
 
 
@@ -245,6 +238,11 @@ class SolidModel:
             min(p, q) <= high and max(p, q) >= low
             for p, q, low, high in zip(a.as_tuple(), b.as_tuple(), self.mins.as_tuple(), self.maxs.as_tuple())
         )
+
+
+def _flat_node(node: ClipNode, plane: Plane) -> tuple[int, float, float, float, float, int, int]:
+    """Return a node as (axis type, normal x, y, z, distance, front, back)."""
+    return (plane.type_id, *plane.normal.as_tuple(), plane.dist, node.children[0], node.children[1])
 
 
 class CompositeTracer(HullTracer):

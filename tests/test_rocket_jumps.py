@@ -19,8 +19,8 @@ from qw_waypoint_gen.cli import app
 from qw_waypoint_gen.exporters.ktx_bot import render_ktx_bot
 from qw_waypoint_gen.generator import GenerationSettings, generate_waypoints
 from qw_waypoint_gen.geom.vector import vec3
+from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
 from qw_waypoint_gen.nav.markers import Marker
-from qw_waypoint_gen.nav.paths import D_ROCKET_JUMP
 from qw_waypoint_gen.nav.rocket_jumps import add_rocket_jumps
 from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_EMPTY, CONTENTS_SOLID, ClipNode, Plane
 from qw_waypoint_gen.sim.flight import FlightSimulator

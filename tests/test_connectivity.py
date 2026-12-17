@@ -15,9 +15,10 @@ import pytest
 from qw_waypoint_gen.geom.vector import Vec3, vec3
 from qw_waypoint_gen.models import Entity
 from qw_waypoint_gen.nav.connectivity import escape_hops, find_trap_links, largest_region, missing_entries
+from qw_waypoint_gen.nav.edges import D_VERTICAL_PLATFORM
 from qw_waypoint_gen.nav.lifts import Lift
 from qw_waypoint_gen.nav.markers import Marker
-from qw_waypoint_gen.nav.paths import D_VERTICAL_PLATFORM, _push_velocity, build_paths
+from qw_waypoint_gen.nav.paths import _push_velocity, build_paths
 from qw_waypoint_gen.parsers.bsp_parser import (
     CONTENTS_EMPTY,
     CONTENTS_LAVA,
