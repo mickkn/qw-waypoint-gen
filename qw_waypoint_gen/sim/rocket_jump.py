@@ -63,20 +63,28 @@ class RocketJumpSimulator:
         self._point = point_tracer
         self._flight = flight
 
-    def lands_at(self, start: Vec3, target: Vec3, aim: RocketAim) -> bool:
+    def lands_at(
+        self, start: Vec3, target: Vec3, aim: RocketAim, run_heading: Vec3 | None = None, run_speed: float = RUN_SPEED
+    ) -> bool:
         """Return True if a rocket jump from start ends next to the target.
 
         Args:
-            start: Standing origin where the bot jumps, running at the target.
+            start: Standing origin where the bot jumps.
             target: Standing origin of the marker to reach.
             aim: View angles when firing.
+            run_heading: Horizontal unit vector the bot is running along when
+                it jumps; defaults to straight at the target. KTX starts the
+                jump once the run is within about 37 degrees of the target.
+            run_speed: Ground speed at the jump; KTX accepts 90% of
+                sv_maxspeed and up.
 
         Returns:
             bool: True when the bot lands within walking reach of the target.
         """
-        heading = heading_to(start, target)
-        velocity = vec3(heading.x * RUN_SPEED, heading.y * RUN_SPEED, JUMP_VELOCITY)
-        position, velocity = self._flight.advance(start, velocity, heading)
+        if run_heading is None:
+            run_heading = heading_to(start, target)
+        velocity = vec3(run_heading.x * run_speed, run_heading.y * run_speed, JUMP_VELOCITY)
+        position, velocity = self._flight.advance(start, velocity, heading_to(start, target))
         blast = self._explosion_point(position, aim)
         if blast is None:
             return False

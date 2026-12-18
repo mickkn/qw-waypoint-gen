@@ -21,13 +21,9 @@ from qw_waypoint_gen.nav.connectivity import find_trap_links
 from qw_waypoint_gen.validation.checks import validate
 
 _SERVER_DIR = Path(__file__).resolve().parents[2] / "mvdsv-ktx-docker-main"
-_MAPS_DIR_CANDIDATES = (
-    Path("E:/[GAMES]/Quakeworld/id1/maps"),
-    _SERVER_DIR / "data/media/maps",
-)
-_MAPS_DIR = next((d for d in _MAPS_DIR_CANDIDATES if d.is_dir()), _MAPS_DIR_CANDIDATES[0])
+_MAPS_DIR = _SERVER_DIR / "data/media/maps"
 # Hand-made route files shipped with KTX 1.47.
-_KTX_BOTS_DIR = _SERVER_DIR / "server/files/ktx/bots/maps"
+_KTX_BOTS_DIR = _SERVER_DIR / "server/files/ktx/bots/handmade"
 
 # Reference entity marker counts derived from the hand-made waypoint files in
 # DrLex0/quake-frogbots (custom_marker_start - 1).

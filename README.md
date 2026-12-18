@@ -84,7 +84,7 @@ Options:
 | `--grid`          | 128     | Floor sampling grid spacing (map units)       |
 | `--link-distance` | 400     | Maximum straight-line path link distance      |
 | `--max-fall`      | ~264    | Maximum fall height allowed on paths          |
-| `--rocket-jumps`  | off     | Experimental, `ktx` only: add rocket jumps to items that cannot be reached on foot |
+| `--rocket-jumps`  | off     | Experimental, `ktx` only: add rocket jumps to unreachable items, plus shortcuts to valuable ones |
 | `--workers`       | 0       | Batch only: process count; 0 = automatic, 1 = sequential |
 
 `generate` prints a JSON summary (marker/path/zone/goal counts, unreachable items,
@@ -105,8 +105,15 @@ mode) and save over the generated file.
 `--rocket-jumps` adds rocket jumps to items that bots cannot otherwise reach, such as the
 red armor on aerowalk. Each jump is simulated the way KTX performs it (run, jump and
 fire in the same frame, then steer towards the target) and is only kept if it lands from
-at least 75% of the positions where KTX may trigger it. Items without a way back on foot
-are skipped.
+at least 75% of the positions where KTX may trigger it, running straight at the target
+or up to 20 degrees off it. Items without a way back on foot are skipped. Flights that
+touch lava or slime count as failed.
+
+It also adds up to 10 **shortcuts**: rocket jumps to valuable items (quad, armor,
+megahealth, RL, LG and so on) that bots can already walk to, where the jump saves at
+least 1.5 seconds and the walk is at least 2.5 times the straight-line distance. A
+shortcut is optional, so it is only kept if it lands from every start position, run
+direction and run speed (90-100% of `sv_maxspeed`) KTX may trigger it with.
 
 - Bots only rocket jump above skill 5 (`k_fbskill_use_rocketjumps`), during a match, with a
   rocket launcher, a rocket, and enough health and armor to survive the blast.
@@ -164,6 +171,6 @@ required at runtime).
 pytest
 ```
 
-Integration tests run against real maps when they are present (`E:/[GAMES]/Quakeworld/id1/maps`
-or the sibling `mvdsv-ktx-docker-main/data/media/maps`). They cross-check entity-marker
+Integration tests run against real maps when they are present in the sibling
+`mvdsv-ktx-docker-main/data/media/maps`. They cross-check entity-marker
 numbering against the hand-made `.bot` files shipped with KTX and the Frogbot reference files.

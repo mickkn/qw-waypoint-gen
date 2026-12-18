@@ -25,6 +25,7 @@ from qw_waypoint_gen.nav.markers import (
 )
 from qw_waypoint_gen.nav.paths import build_paths
 from qw_waypoint_gen.nav.rocket_jumps import add_rocket_jumps
+from qw_waypoint_gen.nav.rocket_shortcuts import add_rocket_shortcuts
 from qw_waypoint_gen.nav.zones import assign_zones
 from qw_waypoint_gen.parsers.bsp_parser import QuakeBsp
 from qw_waypoint_gen.sim.flight import FlightSimulator
@@ -42,7 +43,8 @@ class GenerationSettings:
         link_distance: Maximum straight-line path link distance.
         max_fall_height: Falls beyond this are not linked.
         max_markers: Total marker cap (KTX 300, Frogbot QuakeC 350).
-        rocket_jumps: Add rocket jumps to items that cannot be reached on foot.
+        rocket_jumps: Add rocket jumps to items that cannot be reached on foot,
+            and shortcuts that save long walks to valuable items.
     """
 
     grid: float = 128.0
@@ -110,7 +112,9 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         flight=flight,
     )
     if settings.rocket_jumps:
-        add_rocket_jumps(markers, sim, RocketJumpSimulator(point_tracer, flight))
+        rockets = RocketJumpSimulator(point_tracer, flight)
+        add_rocket_jumps(markers, sim, rockets)
+        add_rocket_shortcuts(markers, sim, rockets)
     zone_count = assign_zones(markers)
     goal_count = assign_goals(markers)
     return GenerationResult(

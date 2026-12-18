@@ -21,7 +21,9 @@ from qw_waypoint_gen.generator import GenerationSettings, generate_waypoints
 from qw_waypoint_gen.geom.vector import vec3
 from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
 from qw_waypoint_gen.nav.markers import Marker
+from qw_waypoint_gen.models import Entity
 from qw_waypoint_gen.nav.rocket_jumps import add_rocket_jumps
+from qw_waypoint_gen.nav.rocket_shortcuts import add_rocket_shortcuts
 from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_EMPTY, CONTENTS_SOLID, ClipNode, Plane
 from qw_waypoint_gen.sim.flight import FlightSimulator
 from qw_waypoint_gen.sim.hull_trace import HullTracer
@@ -115,6 +117,41 @@ def test_search_skips_item_without_a_way_back() -> None:
 def test_search_skips_item_out_of_range() -> None:
     movement, _, rockets = _simulators(400.0)
     assert 0 == add_rocket_jumps(_ledge_markers(400.0, item_paths=[1]), movement, rockets)
+
+
+def _detour_markers(height: float, detour: bool) -> list[Marker]:
+    """Return a ground loop and a ledge item reached on foot, the long way round if detour."""
+    markers = _ledge_markers(height, item_paths=[1])
+    markers[2].entity = Entity(classname="item_armorInv")
+    if detour:
+        markers[0].paths.append(4)
+        markers += [_marker(4, -1600.0, 24.25, [5]), _marker(5, 1600.0, height + 24.25, [3])]
+    else:
+        markers[1].paths.append(3)
+    return markers
+
+
+def test_shortcut_added_when_walk_is_long() -> None:
+    movement, _, rockets = _simulators(128.0)
+    markers = _detour_markers(128.0, detour=True)
+    assert 1 == add_rocket_shortcuts(markers, movement, rockets)
+    slot = markers[0].paths.index(3)
+    assert D_ROCKET_JUMP == markers[0].path_flags[slot]
+    assert slot in markers[0].rocket_aims
+
+
+def test_no_shortcut_when_walk_is_short() -> None:
+    movement, _, rockets = _simulators(128.0)
+    markers = _detour_markers(128.0, detour=False)
+    assert 0 == add_rocket_shortcuts(markers, movement, rockets)
+    assert not any(m.rocket_aims for m in markers)
+
+
+def test_flight_into_lava_fails() -> None:
+    movement, flight, _ = _simulators(192.0)
+    movement.is_hazard = lambda position: position.z < 30.0  # type: ignore[method-assign]
+    start, target = vec3(-20.0, 0.0, 216.25), vec3(-200.0, 0.0, 24.25)
+    assert flight.fly(start, vec3(-200.0, 0.0, 0.0), target) is None
 
 
 def test_export_writes_angles_after_flags() -> None:

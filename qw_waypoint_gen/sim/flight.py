@@ -63,12 +63,18 @@ class FlightSimulator:
         return MoveResult.WALK == self._movement.classify_move(landing, target)
 
     def fly(self, position: Vec3, velocity: Vec3, target: Vec3) -> Vec3 | None:
-        """Steer towards the target and return the landing origin, if any."""
+        """Steer towards the target and return the landing origin, if any.
+
+        Clip hulls treat lava and slime as open space, so a flight that dips
+        into either counts as failed rather than landing on the pool floor.
+        """
         for _ in range(int(_MAX_FLIGHT_TIME / FRAME_TIME)):
+            if self._movement.is_hazard(position):
+                return None
             if velocity.z <= 0.0:
                 landing = self.landing(position, velocity)
                 if landing is not None:
-                    return landing
+                    return None if self._movement.is_hazard(landing) else landing
             position, velocity = self.advance(position, velocity, heading_to(position, target))
         return None
 

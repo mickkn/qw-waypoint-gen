@@ -70,7 +70,10 @@ def _write(out_path: Path, result: GenerationResult, fmt: OutputFormat) -> None:
         write_frogbot_qc(out_path, result.map_name, result.markers)
 
 
-_ROCKET_JUMPS_HELP = "Experimental, KTX only: add rocket jumps to items that cannot be reached on foot."
+_ROCKET_JUMPS_HELP = (
+    "Experimental, KTX only: add rocket jumps to items that cannot be reached on foot, "
+    "and shortcuts that save long walks to valuable items."
+)
 
 
 def _settings(

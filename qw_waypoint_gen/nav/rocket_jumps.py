@@ -19,19 +19,28 @@ from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
 from qw_waypoint_gen.nav.goals import goal_rank
 from qw_waypoint_gen.nav.markers import Marker
 from qw_waypoint_gen.nav.paths import MAX_PATHS_PER_MARKER
-from qw_waypoint_gen.sim.movement import STEP_HEIGHT, MovementSimulator
+from qw_waypoint_gen.sim.movement import RUN_SPEED, STEP_HEIGHT, MovementSimulator
 from qw_waypoint_gen.sim.rocket_jump import RocketAim, RocketJumpSimulator
 
 # Envelope of the hand-made KTX rocket jumps, with a little headroom.
-_MAX_CLIMB = 288.0
-_MAX_DROP = 64.0
-_MAX_RANGE = 700.0
+MAX_CLIMB = 288.0
+MAX_DROP = 64.0
+MAX_RANGE = 700.0
 
 # KTX starts the jump anywhere within 100 units of the source marker, on either
 # side of it, so an aim has to work from most of these distances along the run.
 _START_OFFSETS = (12.0, -20.0, 25.0, -40.0, 40.0, -60.0, 60.0)
 _MIN_STARTS = 3
 _MIN_SUCCESS_SHARE = 0.75
+# KTX fires once the run is within about 37 degrees of the target, so a bot
+# coming round a corner jumps while still running at an angle.
+_RUN_DEVIATIONS = (0.0, -20.0, 20.0)
+# Optional jumps must also survive the widest angle KTX fires at, so a bot
+# never lands in lava taking a shortcut it did not need.
+_STRICT_RUN_DEVIATIONS = (0.0, -20.0, 20.0, -35.0, 35.0)
+# KTX starts a rocket jump at anything above 90% of sv_maxspeed (320).
+_RUN_SPEEDS = (RUN_SPEED,)
+_STRICT_RUN_SPEEDS = (RUN_SPEED, 0.9 * RUN_SPEED)
 
 # 78.25 is the KTX default pitch. Yaw is relative to the direction of travel;
 # firing backwards adds forward speed.
@@ -118,24 +127,24 @@ def _connect(
         Marker | None: The landing marker, or None when no jump is reliable.
     """
     for entry in entries:
-        if entry.nav_pos is None or entry.in_liquid or _is_excluded(entry):
+        if entry.nav_pos is None or entry.in_liquid or is_excluded(entry):
             continue
         best: tuple[float, Marker, RocketAim] | None = None
         for source in _sources(entry.nav_pos, markers, main_area):
             if source.nav_pos is None:
                 continue
-            found = _best_aim(source.nav_pos, entry.nav_pos, movement, flight)
+            found = best_aim(source.nav_pos, entry.nav_pos, movement, flight)
             if found is not None and (best is None or found[0] > best[0]):
                 best = (found[0], source, found[1])
             if best is not None and best[0] >= 1.0:
                 break
         if best is not None:
-            _add_path(best[1], entry, best[2], markers)
+            add_path(best[1], entry, best[2], markers)
             return entry
     return None
 
 
-def _is_excluded(marker: Marker) -> bool:
+def is_excluded(marker: Marker) -> bool:
     """Return True for markers a rocket jump can neither start nor end at."""
     return marker.on_jump_pad or marker.classname in _EXCLUDED_CLASSNAMES
 
@@ -147,48 +156,71 @@ def _sources(target: Vec3, markers: list[Marker], main_area: set[int]) -> list[M
         position = marker.nav_pos
         if marker.index not in main_area or position is None or marker.in_liquid:
             continue
-        if _is_excluded(marker):
+        if is_excluded(marker):
             continue
         climb = target.z - position.z
         distance = math.hypot(target.x - position.x, target.y - position.y)
-        if -_MAX_DROP <= climb <= _MAX_CLIMB and 1.0 < distance <= _MAX_RANGE:
+        if -MAX_DROP <= climb <= MAX_CLIMB and 1.0 < distance <= MAX_RANGE:
             candidates.append((distance, marker.index, marker))
     candidates.sort(key=lambda entry: entry[:2])
-    usable = (m for _, _, m in candidates if _has_free_slot(m, markers))
+    usable = (m for _, _, m in candidates if has_free_slot(m, markers))
     return [m for _, m in zip(range(_MAX_SOURCES), usable)]
 
 
-def _best_aim(
-    source: Vec3, target: Vec3, movement: MovementSimulator, flight: RocketJumpSimulator
+def best_aim(
+    source: Vec3, target: Vec3, movement: MovementSimulator, flight: RocketJumpSimulator, strict: bool = False
 ) -> tuple[float, RocketAim] | None:
     """Find the aim that lands from the largest share of start points.
+
+    Args:
+        source: Standing origin of the marker the jump starts from.
+        target: Standing origin of the marker to reach.
+        movement: Movement simulator for run-up checks.
+        flight: Rocket jump simulator.
+        strict: Also try the slowest run and widest run angle KTX accepts,
+            and only accept an aim that lands every time.
 
     Returns:
         tuple[float, RocketAim] | None: Success share and aim, or None when no
         aim is reliable enough.
     """
-    starts = list(_start_points(source, target, movement))
-    if len(starts) < _MIN_STARTS:
+    points = list(_start_points(source, target, movement))
+    if len(points) < _MIN_STARTS:
         return None
+    speeds = _STRICT_RUN_SPEEDS if strict else _RUN_SPEEDS
+    deviations = _STRICT_RUN_DEVIATIONS if strict else _RUN_DEVIATIONS
+    starts = [
+        (point, _run_heading(source, target, deviation), speed)
+        for point in points
+        for deviation in deviations
+        for speed in speeds
+    ]
+    min_share = 1.0 if strict else _MIN_SUCCESS_SHARE
     travel_yaw = math.degrees(math.atan2(target.y - source.y, target.x - source.x))
     best: tuple[float, RocketAim] | None = None
     for pitch in _PITCHES:
         for relative_yaw in _RELATIVE_YAWS:
             aim = RocketAim(pitch, _ktx_yaw(travel_yaw + relative_yaw))
-            share = _success_share(starts, target, aim, flight)
+            share = _success_share(starts, target, aim, flight, min_share)
             if share >= 1.0:
                 return share, aim
-            if share >= _MIN_SUCCESS_SHARE and (best is None or share > best[0]):
+            if share >= min_share and (best is None or share > best[0]):
                 best = (share, aim)
     return best
 
 
-def _success_share(starts: list[Vec3], target: Vec3, aim: RocketAim, flight: RocketJumpSimulator) -> float:
-    """Return the share of start points that land, or 0 once it is too low."""
-    allowed_misses = int(len(starts) * (1.0 - _MIN_SUCCESS_SHARE))
+def _success_share(
+    starts: list[tuple[Vec3, Vec3, float]],
+    target: Vec3,
+    aim: RocketAim,
+    flight: RocketJumpSimulator,
+    min_share: float,
+) -> float:
+    """Return the share of (start, heading, speed) runs that land, or 0 once it is too low."""
+    allowed_misses = int(len(starts) * (1.0 - min_share))
     misses = 0
-    for start in starts:
-        if not flight.lands_at(start, target, aim):
+    for start, heading, speed in starts:
+        if not flight.lands_at(start, target, aim, heading, speed):
             misses += 1
             if misses > allowed_misses:
                 return 0.0
@@ -209,13 +241,19 @@ def _start_points(source: Vec3, target: Vec3, movement: MovementSimulator) -> It
             yield ground.origin
 
 
+def _run_heading(source: Vec3, target: Vec3, deviation: float) -> Vec3:
+    """Return the run direction from source to target turned by deviation degrees."""
+    angle = math.atan2(target.y - source.y, target.x - source.x) + math.radians(deviation)
+    return vec3(math.cos(angle), math.sin(angle), 0.0)
+
+
 def _ktx_yaw(yaw: float) -> float:
     """Normalize a yaw to (0, 360]; KTX ignores yaws that are not positive."""
     rounded = round(yaw % 360.0, 1)
     return rounded if rounded > 0.0 else 360.0
 
 
-def _has_free_slot(marker: Marker, markers: list[Marker]) -> bool:
+def has_free_slot(marker: Marker, markers: list[Marker]) -> bool:
     """Return True if a path can be added without disconnecting anything."""
     return len(marker.paths) < MAX_PATHS_PER_MARKER or _spare_slot(marker, markers) is not None
 
@@ -233,7 +271,7 @@ def _spare_slot(marker: Marker, markers: list[Marker]) -> int | None:
     return None
 
 
-def _add_path(source: Marker, target: Marker, aim: RocketAim, markers: list[Marker]) -> None:
+def add_path(source: Marker, target: Marker, aim: RocketAim, markers: list[Marker]) -> None:
     """Store a rocket jump path, replacing a redundant path if slots are full."""
     slot = len(source.paths)
     if slot >= MAX_PATHS_PER_MARKER:
