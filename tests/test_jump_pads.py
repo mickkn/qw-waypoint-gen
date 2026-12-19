@@ -21,7 +21,7 @@ from qw_waypoint_gen.nav.markers import Marker
 _SERVERS_DIR = Path(__file__).resolve().parents[2]
 _MAPS_DIRS = (
     _SERVERS_DIR / "mvdsv-ktx-docker-main/data/media/maps",
-    _SERVERS_DIR / "quakeworld-ktx-1.47/quakeworld-ktx-1.47/data/id1/maps",
+    _SERVERS_DIR / "quakeworld-ktx/data/id1/maps",
 )
 
 
