@@ -19,13 +19,14 @@ from pathlib import Path
 
 import typer
 
-from qw_waypoint_gen.demo_heatmap import DemoAnalysisError, analyze_demos, map_floors
 from qw_waypoint_gen.exporters.frogbot_qc import write_frogbot_qc
 from qw_waypoint_gen.exporters.ktx_bot import write_ktx_bot
 from qw_waypoint_gen.generator import GenerationResult
 from qw_waypoint_gen.generator import GenerationSettings
 from qw_waypoint_gen.generator import generate_waypoints
-from qw_waypoint_gen.heatmap_view import render_heatmap
+from qw_waypoint_gen.heatmap.analysis import DemoAnalysisError, analyze_demos, map_surfaces
+from qw_waypoint_gen.heatmap.preferences import HeatmapError
+from qw_waypoint_gen.heatmap.viewer import render_heatmap
 from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS
 from qw_waypoint_gen.nav.markers import KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.zones import ZoneAssignmentError
@@ -79,17 +80,22 @@ _ROCKET_JUMPS_HELP = (
 
 
 def _settings(
-    grid: float, link_distance: float, max_fall: float, fmt: OutputFormat, rocket_jumps: bool
+    grid: float, link_distance: float, max_fall: float, fmt: OutputFormat, rocket_jumps: bool,
+    heatmap: Path | None = None, demo_rocket_jumps: Path | None = None,
 ) -> GenerationSettings:
     """Build generation settings for the target format."""
     if rocket_jumps and OutputFormat.KTX != fmt:
         raise typer.BadParameter("rocket jumps need the ktx output format", param_hint="--rocket-jumps")
+    if demo_rocket_jumps is not None and OutputFormat.KTX != fmt:
+        raise typer.BadParameter("demo rocket jumps need the ktx output format", param_hint="--demo-rocket-jumps")
     return GenerationSettings(
         grid=grid,
         link_distance=link_distance,
         max_fall_height=max_fall,
         max_markers=_MAX_MARKERS[fmt],
         rocket_jumps=rocket_jumps,
+        heatmap=heatmap,
+        demo_rocket_jumps=demo_rocket_jumps,
     )
 
 
@@ -101,6 +107,11 @@ def _generate_one(
     target = out_path if out_path is not None else Path(default_output_name(result.map_name, fmt))
     _write(target, result, fmt)
     summary = summarize(result.markers, result.zone_count, result.goal_count, settings.max_markers)
+    if settings.heatmap is not None:
+        summary["heatmap_adjusted_markers"] = sum(marker.heatmap_adjusted for marker in result.markers)
+        summary["heatmap_fallback"] = result.heatmap_fallback
+    if settings.demo_rocket_jumps is not None:
+        summary["demo_rocket_jumps_added"] = result.demo_rocket_jumps_added
     summary["output"] = str(target)
     return summary
 
@@ -134,9 +145,27 @@ def generate(
     link_distance: float = typer.Option(400.0, help="Maximum path link distance."),
     max_fall: float = typer.Option(SAFE_FALL_HEIGHT, help="Maximum fall height allowed on paths."),
     rocket_jumps: bool = typer.Option(False, "--rocket-jumps", help=_ROCKET_JUMPS_HELP),
+    heatmap: Path | None = typer.Option(
+        None, "--heatmap", exists=True, readable=True, dir_okay=False,
+        help="Experimental: guide custom marker placement with an analyze-demo JSON report.",
+    ),
+    demo_rocket_jumps: Path | None = typer.Option(
+        None, "--demo-rocket-jumps", exists=True, readable=True, dir_okay=False,
+        help="Experimental KTX only: simulate likely rocket-jump routes from an analyze-demo JSON report.",
+    ),
 ) -> None:
     """Generate a KTX <map>.bot (default) or Frogbot map_<map>.qc file from a compiled BSP."""
-    summary = _generate_one(bsp_file, out, _settings(grid, link_distance, max_fall, fmt, rocket_jumps), fmt)
+    target = out if out is not None else Path(default_output_name(bsp_file.stem.lower(), fmt))
+    if heatmap is not None and target.resolve() == heatmap.resolve():
+        raise typer.BadParameter("Output must not overwrite the heatmap report", param_hint="--out")
+    if demo_rocket_jumps is not None and target.resolve() == demo_rocket_jumps.resolve():
+        raise typer.BadParameter("Output must not overwrite the demo report", param_hint="--out")
+    try:
+        settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps, heatmap, demo_rocket_jumps)
+        summary = _generate_one(bsp_file, out, settings, fmt)
+    except HeatmapError as exc:
+        typer.echo(f"Heatmap error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     typer.echo(json.dumps(summary, indent=2))
     if summary["problems"]:
         raise typer.Exit(code=1)
@@ -159,8 +188,8 @@ def analyze_demo(
         raise typer.BadParameter("Output paths must differ from each other and the input files")
     try:
         heatmap = analyze_demos(bsp_file, demos, analyzer, cell_size)
-        floors = map_floors(bsp_file)
-        html_path.write_text(render_heatmap(heatmap, floors), encoding="utf-8")
+        surfaces = map_surfaces(bsp_file)
+        html_path.write_text(render_heatmap(heatmap, surfaces), encoding="utf-8")
         json_path.write_text(json.dumps(heatmap, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     except (DemoAnalysisError, BspParseError, OSError) as exc:
         typer.echo(f"Demo analysis failed: {exc}", err=True)
@@ -168,10 +197,12 @@ def analyze_demo(
     for demo in heatmap["demos"]:
         if demo["analyzer_warnings"]:
             typer.echo(f"{demo['file']}: {demo['analyzer_warnings']}", err=True)
+        typer.echo(f"{demo['file']}: rocket jump detection: {demo['rocket_jump_detection']}", err=True)
     typer.echo(json.dumps({
         "map": heatmap["map"],
         "demos": len(demos),
         "cells": len(heatmap["cells"]),
+        "rocket_jump_candidates": len(heatmap["rocket_jump_candidates"]),
         "html": str(html_path),
         "report": str(json_path),
     }, indent=2))

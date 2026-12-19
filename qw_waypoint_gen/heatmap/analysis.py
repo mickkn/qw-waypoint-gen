@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from qw_waypoint_gen.heatmap.rocket_detection import detect_rocket_jumps
 from qw_waypoint_gen.nav.markers import static_solid_models
 from qw_waypoint_gen.parsers.bsp_parser import QuakeBsp
 
@@ -71,6 +72,7 @@ def analyze_demos(
     cells: dict[tuple[int, int, int], _Cell] = {}
     map_name = bsp_path.stem.lower()
     demo_summaries = []
+    rocket_candidates: list[dict[str, Any]] = []
     for demo in demos:
         result = _read_demo(demo, analyzer)
         match = result.get("match")
@@ -87,11 +89,14 @@ def analyze_demos(
         duration = sum(cell.milliseconds for cell in cells.values()) - before
         if not duration:
             raise DemoAnalysisError(f"{demo}: no usable alive-player position intervals")
+        candidates, rocket_status = detect_rocket_jumps(result, bsp_path, demo)
+        rocket_candidates.extend(candidates)
         demo_summaries.append({
             "file": str(demo),
             "player_seconds": round(duration / 1000, 3),
             "analyzer_warnings": result.get("_analyzer_warnings", ""),
             "parse_warnings": result.get("parseWarnings", []),
+            "rocket_jump_detection": rocket_status,
         })
     return {
         "version": 1,
@@ -99,6 +104,7 @@ def analyze_demos(
         "cell_size": cell_size,
         "max_sample_gap_ms": MAX_SAMPLE_GAP_MS,
         "demos": demo_summaries,
+        "rocket_jump_candidates": rocket_candidates,
         "cells": [
             {
                 "index": list(index),
@@ -127,6 +133,12 @@ def _accumulate_player(
         raise DemoAnalysisError(f"{demo}: malformed position tracks")
     if len({len(times), len(xs), len(ys), len(zs)}) != 1:
         raise DemoAnalysisError(f"{demo}: malformed position tracks")
+    for i, t in enumerate(times):
+        if (
+            not isinstance(t, int) or (i and t < times[i - 1])
+            or any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in (xs[i], ys[i], zs[i]))
+        ):
+            raise DemoAnalysisError(f"{demo}: invalid position sample")
     alive = player.get("alive")
     if not isinstance(alive, list):
         raise DemoAnalysisError(f"{demo}: missing alive intervals")
@@ -143,11 +155,6 @@ def _accumulate_player(
     for i in range(len(times) - 1):
         t, next_t = times[i], times[i + 1]
         xyz = (xs[i], ys[i], zs[i])
-        if (
-            not isinstance(t, int) or not isinstance(next_t, int) or next_t < t
-            or any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in xyz)
-        ):
-            raise DemoAnalysisError(f"{demo}: invalid position sample")
         # Do not invent occupancy across lost updates or between lives.
         if next_t - t > MAX_SAMPLE_GAP_MS:
             continue
@@ -171,14 +178,18 @@ def _accumulate_player(
         cell.z += xyz[2] * duration
 
 
-def map_floors(bsp_path: Path) -> list[dict[str, Any]]:
-    """Return world and static-brush floor polygons for an overview."""
+def map_surfaces(bsp_path: Path) -> list[dict[str, Any]]:
+    """Return renderable world and static-brush polygons for the map views."""
     bsp = QuakeBsp.load(bsp_path)
     surfaces = bsp.surfaces()
     for model in static_solid_models(bsp):
         surfaces.extend(bsp.surfaces(model))
     return [
-        {"vertices": [[v.x, v.y, v.z] for v in surface.vertices]}
+        {
+            "vertices": [[v.x, v.y, v.z] for v in surface.vertices],
+            "normal": [surface.normal.x, surface.normal.y, surface.normal.z],
+            "floor": surface.normal.z >= 0.7 and not surface.texture.lower().startswith(("*lava", "*slime")),
+        }
         for surface in surfaces
-        if surface.normal.z >= 0.7 and not surface.texture.lower().startswith(("sky", "*lava", "*slime"))
+        if not surface.texture.lower().startswith("sky")
     ]

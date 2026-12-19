@@ -10,9 +10,12 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from qw_waypoint_gen import cli, demo_heatmap
-from qw_waypoint_gen.demo_heatmap import DemoAnalysisError, analyze_demos
-from qw_waypoint_gen.heatmap_view import render_heatmap
+from qw_waypoint_gen import cli
+from qw_waypoint_gen.geom.vector import vec3
+from qw_waypoint_gen.heatmap import analysis as demo_heatmap
+from qw_waypoint_gen.heatmap.analysis import DemoAnalysisError, analyze_demos
+from qw_waypoint_gen.heatmap.viewer import render_heatmap
+from qw_waypoint_gen.models import Surface
 
 
 def _result() -> dict[str, Any]:
@@ -128,3 +131,31 @@ def test_html_escapes_embedded_data() -> None:
     html = render_heatmap({"map": "</script><script>alert(1)</script>", "cells": [], "cell_size": 64}, [])
     assert "</script><script>alert(1)</script>" not in html
     assert "\\u003c/script\\u003e" in html
+
+
+def test_map_surfaces_includes_walls_and_excludes_sky(monkeypatch: pytest.MonkeyPatch) -> None:
+    floor = Surface(vertices=[vec3(0, 0, 0), vec3(1, 0, 0), vec3(0, 1, 0)], normal=vec3(0, 0, 1))
+    wall = Surface(vertices=[vec3(0, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)], normal=vec3(1, 0, 0))
+    sky = Surface(vertices=floor.vertices, normal=floor.normal, texture="sky1")
+    lava = Surface(vertices=floor.vertices, normal=floor.normal, texture="*lava")
+
+    class FakeBsp:
+        def surfaces(self, model_index: int = 0) -> list[Surface]:
+            return [floor, wall, sky, lava] if model_index == 0 else [wall]
+
+    monkeypatch.setattr(demo_heatmap.QuakeBsp, "load", lambda _: FakeBsp())
+    monkeypatch.setattr(demo_heatmap, "static_solid_models", lambda _: [1])
+    surfaces = demo_heatmap.map_surfaces(Path("test.bsp"))
+    assert [surface["floor"] for surface in surfaces] == [True, False, False, False]
+    assert surfaces[1]["normal"] == [1, 0, 0]
+
+
+def test_html_bundles_viewer_and_library() -> None:
+    html = render_heatmap({"map": "test", "cells": [], "cell_size": 64}, [])
+    assert "THREE.WebGLRenderer" in html
+    assert "The MIT License" in html
+    assert 'id="mode2d"' in html
+    assert 'id="mode3d"' in html
+    assert 'id="show-jumps"' in html
+    assert 'id="jump-list"' in html
+    assert "__VIEWER__" not in html

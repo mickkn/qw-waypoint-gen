@@ -1,17 +1,23 @@
-"""Self-contained, top-down BSP floor and demo occupancy viewer."""
+"""Self-contained BSP and demo occupancy viewer."""
 
 from __future__ import annotations
 
 import html
 import json
+from importlib.resources import files
 from typing import Any
 
 
-def render_heatmap(report: dict[str, Any], floors: list[dict[str, Any]]) -> str:
-    """Render a portable HTML overview with a selectable height range."""
-    data = json.dumps({"report": report, "floors": floors}, separators=(",", ":"), allow_nan=False)
+def render_heatmap(report: dict[str, Any], surfaces: list[dict[str, Any]]) -> str:
+    """Render portable 2D and 3D views with a selectable height range."""
+    data = json.dumps({"report": report, "surfaces": surfaces}, separators=(",", ":"), allow_nan=False)
     data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    return _PAGE.replace("__TITLE__", html.escape(str(report["map"]))).replace("__DATA__", data)
+    assets = files("qw_waypoint_gen.heatmap").joinpath("vendor")
+    library = assets.joinpath("three.min.js").read_text(encoding="utf-8")
+    license_text = assets.joinpath("THREE-LICENSE.txt").read_text(encoding="utf-8")
+    viewer = assets.joinpath("heatmap-3d.js").read_text(encoding="utf-8")
+    return (_PAGE.replace("__LICENSE__", license_text).replace("__THREE__", library).replace("__VIEWER__", viewer)
+            .replace("__TITLE__", html.escape(str(report["map"]))).replace("__DATA__", data))
 
 
 _PAGE = """<!doctype html>
@@ -27,39 +33,62 @@ h1 { margin: 0 0 8px; font-size: 19px; }
 p { margin: 6px 0; color: #bac5d1; }
 .controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
 label { display: flex; gap: 7px; align-items: center; }
-input { width: 100px; }
+input[type="number"] { width: 100px; }
 canvas { display: block; width: 100%; height: calc(100vh - 150px); min-height: 360px; }
+canvas[hidden], [hidden] { display: none; }
+button { cursor: pointer; }
 #detail { min-height: 18px; }
 </style>
 </head>
 <body>
 <header>
 <h1>__TITLE__ - player occupancy</h1>
-<p>Top-down BSP floors with alive-player time. Brighter means more time, not necessarily more journeys.
-Stacked floors overlap; filter by player-origin height. Airborne positions are included.</p>
+<p>Alive-player time, not necessarily journeys. Brighter means more time; airborne positions are included.</p>
 <div class="controls">
+<button id="mode3d" type="button" aria-pressed="true">3D view</button>
+<button id="mode2d" type="button" aria-pressed="false">Top-down view</button>
+<button id="reset3d" type="button">Reset camera</button>
+<label id="geometry-control"><input id="show-geometry" type="checkbox" checked> Map geometry</label>
+<label><input id="show-jumps" type="checkbox" checked> Inferred jumps: orange path, green start, red landing</label>
 <label>Min Z <input id="minz" type="number" step="16"></label>
 <label>Max Z <input id="maxz" type="number" step="16"></label>
 <span>Low <span style="color:#36a9ff">&#9632;</span>
 <span style="color:#ffdc38">&#9632;</span> <span style="color:#ff4e21">&#9632;</span> High</span>
 </div>
-<p id="detail">Move the pointer over a cell for its coordinates and player-seconds.</p>
+<p id="detail">3D: drag to orbit, right-drag to pan, scroll to zoom, click a point for details.</p>
+<details><summary id="jump-summary"></summary><p id="jump-status"></p><ul id="jump-list"></ul></details>
 </header>
-<canvas id="map"></canvas>
+<canvas id="view3d"></canvas>
+<canvas id="map" hidden></canvas>
+<!-- __LICENSE__ -->
+<script>__THREE__</script>
 <script>
 "use strict";
 const data = __DATA__;
-const cells = data.report.cells, floors = data.floors, size = data.report.cell_size;
+const cells = data.report.cells, surfaces = data.surfaces, size = data.report.cell_size;
+const jumps = data.report.rocket_jump_candidates || [];
+const floors = surfaces.filter(s => s.floor);
 const canvas = document.getElementById("map"), ctx = canvas.getContext("2d");
 const minInput = document.getElementById("minz"), maxInput = document.getElementById("maxz");
 const detail = document.getElementById("detail");
+const showJumps = document.getElementById("show-jumps");
+document.getElementById("jump-summary").textContent = `${jumps.length} inferred rocket jump(s)`;
+document.getElementById("jump-status").textContent = (data.report.demos || [])
+  .map(d => `${d.file}: ${d.rocket_jump_detection || "not analyzed"}`).join(" | ");
+const jumpList = document.getElementById("jump-list");
+for (const jump of jumps) {
+  const item = document.createElement("li");
+  item.textContent = `${jump.player} at ${(jump.shot_ms/1000).toFixed(2)}s in ${jump.demo}: ` +
+    `(${jump.start.map(v => v.toFixed(1)).join(", ")}) to (${jump.end.map(v => v.toFixed(1)).join(", ")})`;
+  jumpList.appendChild(item);
+}
 const bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
 function extend(x, y, z) {
   bounds.minX = Math.min(bounds.minX,x); bounds.maxX = Math.max(bounds.maxX,x);
   bounds.minY = Math.min(bounds.minY,y); bounds.maxY = Math.max(bounds.maxY,y);
   bounds.minZ = Math.min(bounds.minZ,z); bounds.maxZ = Math.max(bounds.maxZ,z);
 }
-for (const floor of floors) for (const v of floor.vertices) extend(v[0],v[1],v[2]+24);
+for (const floor of surfaces) for (const v of floor.vertices) extend(v[0],v[1],v[2]+24);
 for (const c of cells) {
   extend(c.index[0]*size,c.index[1]*size,c.position[2]);
   extend((c.index[0]+1)*size,(c.index[1]+1)*size,c.position[2]);
@@ -94,7 +123,27 @@ function draw() {
     ctx.fillStyle = `hsla(${210-200*intensity}, 100%, 55%, 0.72)`;
     ctx.fillRect(px(cell.index[0]*size), py((cell.index[1]+1)*size), size*scale, size*scale);
   }
+  if (showJumps.checked) {
+    ctx.strokeStyle = "#ff9d28"; ctx.lineWidth = 2;
+    for (const jump of jumps) {
+      ctx.beginPath();
+      let drawing = false;
+      for (const point of jump.trajectory) {
+        if (point[3] < low || point[3] > high) { drawing = false; continue; }
+        if (drawing) ctx.lineTo(px(point[1]), py(point[2]));
+        else ctx.moveTo(px(point[1]), py(point[2]));
+        drawing = true;
+      }
+      ctx.stroke();
+      for (const [position, color] of [[jump.start, "#4bf08c"], [jump.end, "#ff6060"]]) {
+        if (position[2] < low || position[2] > high) continue;
+        ctx.fillStyle = color;
+        ctx.beginPath(); ctx.arc(px(position[0]), py(position[1]), 4, 0, 2*Math.PI); ctx.fill();
+      }
+    }
+  }
 }
+showJumps.addEventListener("change", draw);
 canvas.addEventListener("mousemove", e => {
   const rect = canvas.getBoundingClientRect(), x = e.clientX-rect.left, y = e.clientY-rect.top;
   const low = Number(minInput.value), high = Number(maxInput.value);
@@ -108,9 +157,11 @@ canvas.addEventListener("mousemove", e => {
     `mean (${c.position.map(v => v.toFixed(1)).join(", ")}), ${c.samples} intervals`).join(" | ")
     : "Move the pointer over a cell for its coordinates and player-seconds.";
 });
-minInput.addEventListener("input", draw); maxInput.addEventListener("input", draw);
-window.addEventListener("resize", draw); draw();
+minInput.addEventListener("input", () => { if (!canvas.hidden) draw(); });
+maxInput.addEventListener("input", () => { if (!canvas.hidden) draw(); });
+window.addEventListener("resize", () => { if (!canvas.hidden) draw(); });
 </script>
+<script>__VIEWER__</script>
 </body>
 </html>
 """

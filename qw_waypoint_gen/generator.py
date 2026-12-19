@@ -10,9 +10,12 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
+from qw_waypoint_gen.heatmap.preferences import load_heatmap, load_rocket_candidates
+from qw_waypoint_gen.nav.demo_rocket_jumps import add_demo_rocket_jumps
 from qw_waypoint_gen.nav.goals import assign_goals
 from qw_waypoint_gen.nav.jump_pads import build_jump_pads
 from qw_waypoint_gen.nav.lifts import build_lifts
@@ -45,6 +48,8 @@ class GenerationSettings:
         max_markers: Total marker cap (KTX 300, Frogbot QuakeC 350).
         rocket_jumps: Add rocket jumps to items that cannot be reached on foot,
             and shortcuts that save long walks to valuable items.
+        heatmap: Optional occupancy report used for local marker placement.
+        demo_rocket_jumps: Optional demo report whose inferred jumps are simulated.
     """
 
     grid: float = 128.0
@@ -52,6 +57,8 @@ class GenerationSettings:
     max_fall_height: float = SAFE_FALL_HEIGHT
     max_markers: int = KTX_MAX_MARKERS
     rocket_jumps: bool = False
+    heatmap: Path | None = None
+    demo_rocket_jumps: Path | None = None
 
 
 @dataclass
@@ -63,12 +70,38 @@ class GenerationResult:
         markers: Final markers in index order.
         zone_count: Number of zones created.
         goal_count: Number of goal slots used.
+        heatmap_fallback: True if guided placement reduced graph reachability.
+        demo_rocket_jumps_added: Number of simulated demo-inferred paths added.
     """
 
     map_name: str
     markers: list[Marker]
     zone_count: int
     goal_count: int
+    heatmap_fallback: bool = False
+    demo_rocket_jumps_added: int = 0
+
+
+def _reachability(markers: list[Marker], original_indices: dict[int, int]) -> dict[int, set[int]]:
+    """Map original marker indices to all reachable original indices."""
+    by_index = {marker.index: marker for marker in markers}
+    result: dict[int, set[int]] = {}
+    for marker in markers:
+        visited: set[int] = set()
+        pending = [marker.index]
+        while pending:
+            index = pending.pop()
+            if index in visited:
+                continue
+            visited.add(index)
+            pending.extend(by_index[index].paths)
+        result[original_indices[id(marker)]] = {original_indices[id(by_index[index])] for index in visited}
+    return result
+
+
+def _preserves_reachability(before: dict[int, set[int]], after: dict[int, set[int]]) -> bool:
+    """Keep every baseline marker and every route reachable in the baseline."""
+    return all(index in after and reachable <= after[index] for index, reachable in before.items())
 
 
 def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None = None) -> GenerationResult:
@@ -86,6 +119,11 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         settings = GenerationSettings()
 
     bsp_path = Path(bsp_path)
+    heatmap = load_heatmap(settings.heatmap, bsp_path.stem) if settings.heatmap is not None else None
+    demo_jumps = (
+        load_rocket_candidates(settings.demo_rocket_jumps, bsp_path.stem)
+        if settings.demo_rocket_jumps is not None else []
+    )
     bsp = QuakeBsp.load(bsp_path)
     player_tracer = CompositeTracer.for_player(bsp, static_solid_models(bsp))
     point_tracer = HullTracer.for_world_hull(bsp, HULL_POINT)
@@ -101,18 +139,72 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     pads = build_jump_pads(bsp, entity_markers, sim)
     fixed_markers = entity_markers + [marker for pad in pads for marker in (pad.ground, pad.air)]
     custom_markers = build_custom_markers(
-        bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers
+        bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers, heatmap=heatmap
     )
+    lifts = build_lifts(bsp, entity_markers)
+    candidates = fixed_markers + custom_markers
+    original_indices = {id(marker): marker.index for marker in candidates}
+    baseline: list[Marker] | None = None
+    baseline_indices: dict[int, int] = {}
+    guided_seed = None
+    baseline_custom: list[Marker] = []
+    if heatmap and any(marker.heatmap_adjusted for marker in custom_markers):
+        baseline_custom = build_custom_markers(
+            bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers
+        )
+        guided_seed = deepcopy((fixed_markers, custom_markers, lifts, pads))
+        base_fixed, base_custom, base_lifts, base_pads = deepcopy((fixed_markers, baseline_custom, lifts, pads))
+        base_candidates = base_fixed + base_custom
+        baseline_indices = {id(marker): marker.index for marker in base_candidates}
+        baseline = build_paths(
+            base_candidates, sim, link_distance=settings.link_distance, lifts=base_lifts, pads=base_pads, flight=flight
+        )
     markers = build_paths(
-        fixed_markers + custom_markers,
+        candidates,
         sim,
         link_distance=settings.link_distance,
-        lifts=build_lifts(bsp, entity_markers),
+        lifts=lifts,
         pads=pads,
         flight=flight,
     )
-    if settings.rocket_jumps:
+    heatmap_fallback = False
+    if baseline is not None:
+        before = _reachability(baseline, baseline_indices)
+        after = _reachability(markers, original_indices)
+        if not _preserves_reachability(before, after):
+            markers = baseline
+            heatmap_fallback = True
+            assert guided_seed is not None
+            changed = [marker.index for marker in guided_seed[1] if marker.heatmap_adjusted]
+            unchanged = {marker.index: marker for marker in baseline_custom}
+            count = len(changed) // 2
+            while count:
+                retry_fixed, retry_custom, retry_lifts, retry_pads = deepcopy(guided_seed)
+                selected = set(changed[:count])
+                for marker in retry_custom:
+                    if marker.heatmap_adjusted and marker.index not in selected:
+                        previous = unchanged[marker.index]
+                        marker.info_pos = previous.info_pos
+                        marker.nav_pos = previous.nav_pos
+                        marker.in_liquid = previous.in_liquid
+                        marker.contents = previous.contents
+                        marker.heatmap_adjusted = False
+                retry = retry_fixed + retry_custom
+                retry_indices = {id(marker): marker.index for marker in retry}
+                trial = build_paths(
+                    retry, sim, link_distance=settings.link_distance, lifts=retry_lifts,
+                    pads=retry_pads, flight=flight,
+                )
+                if _preserves_reachability(before, _reachability(trial, retry_indices)):
+                    markers = trial
+                    heatmap_fallback = False
+                    break
+                count //= 2
+    demo_added = 0
+    if settings.rocket_jumps or demo_jumps:
         rockets = RocketJumpSimulator(point_tracer, flight)
+        demo_added = add_demo_rocket_jumps(markers, demo_jumps, sim, rockets)
+    if settings.rocket_jumps:
         add_rocket_jumps(markers, sim, rockets)
         add_rocket_shortcuts(markers, sim, rockets)
     zone_count = assign_zones(markers)
@@ -122,4 +214,6 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         markers=markers,
         zone_count=zone_count,
         goal_count=goal_count,
+        heatmap_fallback=heatmap_fallback,
+        demo_rocket_jumps_added=demo_added,
     )

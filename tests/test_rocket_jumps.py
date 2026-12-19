@@ -10,16 +10,20 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from qw_waypoint_gen.cli import app
+from qw_waypoint_gen import generator
 from qw_waypoint_gen.exporters.ktx_bot import render_ktx_bot
 from qw_waypoint_gen.generator import GenerationSettings, generate_waypoints
 from qw_waypoint_gen.geom.vector import vec3
 from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
+from qw_waypoint_gen.nav.demo_rocket_jumps import add_demo_rocket_jumps
+from qw_waypoint_gen.nav import demo_rocket_jumps
 from qw_waypoint_gen.nav.markers import Marker
 from qw_waypoint_gen.models import Entity
 from qw_waypoint_gen.nav.rocket_jumps import add_rocket_jumps
@@ -145,6 +149,66 @@ def test_no_shortcut_when_walk_is_short() -> None:
     markers = _detour_markers(128.0, detour=False)
     assert 0 == add_rocket_shortcuts(markers, movement, rockets)
     assert not any(m.rocket_aims for m in markers)
+
+
+def test_demo_jump_requires_strict_simulation_and_walkable_return() -> None:
+    movement, _, rockets = _simulators(128.0)
+    markers = _ledge_markers(128.0, item_paths=[1])
+    route = [(markers[0].nav_pos, markers[2].nav_pos)]
+    assert add_demo_rocket_jumps(markers, route, movement, rockets) == 1
+    slot = markers[0].paths.index(3)
+    assert markers[0].path_flags[slot] == D_ROCKET_JUMP
+    assert slot in markers[0].rocket_aims
+
+    no_return = _ledge_markers(128.0, item_paths=[])
+    assert add_demo_rocket_jumps(no_return, route, movement, rockets) == 0
+    too_high = _ledge_markers(400.0, item_paths=[1])
+    high_route = [(too_high[0].nav_pos, too_high[2].nav_pos)]
+    assert add_demo_rocket_jumps(too_high, high_route, movement, rockets) == 0
+
+
+def test_demo_jump_rejects_failed_strict_simulation(monkeypatch: pytest.MonkeyPatch) -> None:
+    movement, _, rockets = _simulators(128.0)
+    markers = _ledge_markers(128.0, item_paths=[1])
+    seen: list[bool] = []
+
+    def reject(*args: object, strict: bool = False) -> None:
+        seen.append(strict)
+        return None
+
+    monkeypatch.setattr(demo_rocket_jumps, "best_aim", reject)
+    assert add_demo_rocket_jumps(markers, [(markers[0].nav_pos, markers[2].nav_pos)], movement, rockets) == 0
+    assert seen == [True]
+    assert not any(m.rocket_aims for m in markers)
+
+
+def test_demo_report_generates_exported_ktx_jump(
+    tmp_path: Path, collision_bsp: bytes, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bsp = tmp_path / "testmap.bsp"
+    bsp.write_bytes(collision_bsp)
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({
+        "version": 1, "map": "testmap", "demos": [{"rocket_jump_detection": "analyzed"}],
+        "rocket_jump_candidates": [{"start": [-120, 0, 24.25], "end": [80, 0, 152.25]}],
+    }), encoding="utf-8")
+    movement, _, rockets = _simulators(128.0)
+    monkeypatch.setattr(generator, "MovementSimulator", lambda **_: movement)
+    monkeypatch.setattr(generator, "RocketJumpSimulator", lambda *_: rockets)
+    monkeypatch.setattr(generator, "build_entity_markers", lambda *_: [])
+    monkeypatch.setattr(generator, "build_jump_pads", lambda *_: [])
+    monkeypatch.setattr(generator, "build_lifts", lambda *_: [])
+    monkeypatch.setattr(generator, "build_custom_markers", lambda *_, **__: _ledge_markers(128.0, [1]))
+    monkeypatch.setattr(generator, "build_paths", lambda markers, *_, **__: markers)
+    monkeypatch.setattr(generator, "assign_zones", lambda _: 0)
+    monkeypatch.setattr(generator, "assign_goals", lambda _: 0)
+    plain = generator.generate_waypoints(bsp)
+    assert not any(marker.rocket_aims for marker in plain.markers)
+    guided = generator.generate_waypoints(bsp, GenerationSettings(demo_rocket_jumps=report))
+    assert guided.demo_rocket_jumps_added == 1
+    text = render_ktx_bot("testmap", guided.markers)
+    assert "SetMarkerPathFlags 1 1 r" in text
+    assert "SetRocketJumpPathFields 1 1 " in text
 
 
 def test_flight_into_lava_fails() -> None:

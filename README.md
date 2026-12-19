@@ -85,6 +85,8 @@ Options:
 | `--link-distance` | 400     | Maximum straight-line path link distance                                                         |
 | `--max-fall`      | ~264    | Maximum fall height allowed on paths                                                             |
 | `--rocket-jumps`  | off     | Experimental, `ktx` only: add rocket jumps to unreachable items, plus shortcuts to valuable ones |
+| `--heatmap`       | none    | Generate only: experimental demo-guided custom marker placement from an `analyze-demo` JSON report |
+| `--demo-rocket-jumps` | none | Generate only, KTX: simulate likely rocket-jump routes from an `analyze-demo` JSON report |
 | `--workers`       | 0       | Batch only: process count; 0 = automatic, 1 = sequential                                         |
 
 `generate` prints a JSON summary (marker/path/zone/goal counts, unreachable items,
@@ -103,9 +105,12 @@ mode) and save over the generated file.
 ### Demo heatmaps
 
 `analyze-demo` analyzes one or more MVD recordings of the same map and creates a
-local, self-contained HTML overview and a JSON grid. The overview draws sampled
-player occupancy over the BSP's floor surfaces; use the **Min Z** and **Max Z**
-controls to separate stacked floors and hover over cells for their statistics.
+local, self-contained HTML viewer and a JSON grid. The viewer opens in 3D with
+translucent BSP geometry and colored player-occupancy points: drag to orbit,
+right-drag to pan, scroll to zoom, and click a point for its statistics. Switch
+to **Top-down view** for the floor overview and hover over its cells. Use
+**Min Z** and **Max Z** to separate stacked floors. The bundled Three.js viewer
+works offline; if WebGL is unavailable, the top-down view is used instead.
 No demo is uploaded.
 
 The command requires the external, MIT-licensed
@@ -133,15 +138,68 @@ world-aligned 3D cells, their time-weighted mean player-origin positions, sample
 counts, and player-seconds; `--cell-size`, `--out`, and `--report` customize
 the grid and output paths. `.mvd.gz` files are also supported by `qw-analyze`.
 
+The analysis also searches for **possible rocket jumps**: a player's rocket
+fire and self-damage must coincide with a continuous, alive, grounded-to-grounded
+flight that rises at least 64 units. It rejects large sample gaps, implausible
+speeds, obstructed segments and nearby damage from another player. Orange lines
+in both views show the recorded trajectories, with green starts and red landings.
+Expand the jump list for player, demo and timing details. The JSON includes player, demo,
+shot and impact times, landing and sample positions. Detection status appears
+for each demo, including when shot or damage streams are unavailable. Damage
+may itself be reconstructed by the external analyzer; its source is reported.
+These are inferences, not proof: lifts, teleporters, incomplete damage data,
+different physics or other effects may cause misses or false positives.
+
 The grid counts alive-player time during the match, not route traversals:
 camping increases a cell's intensity, and jumps or falls are included. Gaps over
 250 ms are excluded rather than interpolated. The BSP stem must match the
 demo's reported map name, but matching names cannot prove the BSP is the exact
 same revision. Parser warnings are printed and recorded in the JSON report.
 Use the results to guide waypoint inspection or manual editing; they do **not**
-change generated waypoint files or certify that bots can follow a human route.
+change generated waypoint files unless explicitly enabled as described below,
+and they do not certify that bots can follow a human route.
+
+#### Experimental demo-guided waypoints
+
+Pass the JSON report to `generate` to try placing custom markers closer to
+observed player positions:
+
+```powershell
+qw-wpgen generate maps\ztndm3.bsp --heatmap ztndm3.heatmap.json --out ztndm3.bot
+```
+
+This only adjusts existing custom-marker candidates by up to 32 horizontal
+units; entity markers and bot combat behavior are unchanged. Candidates are
+ground-snapped, checked for hazards and spacing, and must be walkable in both
+directions with a clear player-hull line from their original positions. Generation compares the resulting
+path graph with an ordinary generation run. If it loses baseline reachability,
+it tries fewer adjustments; if none preserve reachability, it uses the normal
+graph. This can make generation slower.
+
+The summary reports `heatmap_adjusted_markers` and `heatmap_fallback`.
+Occupancy measures time, not routes, and may be influenced by camping or
+airborne play; this is an experiment, not a guarantee of more human-like
+behavior. Use several representative demos and check the result in-game.
+The map name must match, although the tool cannot verify BSP revisions.
+Heatmap input is currently available for `generate`, not `batch`.
 
 ### Rocket jumps (experimental)
+
+To try only demo-inferred jumps, without enabling the general rocket-jump
+heuristics, pass the analysis report explicitly:
+
+```powershell
+qw-wpgen generate maps\ztndm3.bsp --demo-rocket-jumps ztndm3.heatmap.json --out ztndm3.bot
+```
+
+Each recorded start and landing must be near suitable markers, the landing must
+have a non-rocket route back to the start, and the KTX simulation must succeed
+from every tested start position, direction and speed. At most ten paths are
+added; `demo_rocket_jumps_added` reports how many. A candidate may therefore
+produce no path even when it appears in the viewer. This flag does not enable
+heatmap placement or `--rocket-jumps`, though they can be combined. Matching map
+names cannot confirm matching BSP revisions, and the generated routes should be
+checked in-game. Rocket jumps consume health and can change bot difficulty.
 
 `--rocket-jumps` adds rocket jumps to items that bots cannot otherwise reach, such as the
 red armor on aerowalk. Each jump is simulated the way KTX performs it (run, jump and
@@ -194,6 +252,7 @@ The JSON summary lists what to hand-fix:
 
 ```text
 parsers/     BSP29 reader (entities, planes, faces, clipnodes, models, textures)
+heatmap/     MVD occupancy analysis and offline 2D/3D viewer
 geom/        vector math
 sim/         hull tracer (engine port) + QW movement, flight, KTX bot and rocket jump
              simulation

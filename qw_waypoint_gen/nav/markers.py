@@ -11,12 +11,14 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from qw_waypoint_gen.geom.vector import Vec3, vec3
+from qw_waypoint_gen.heatmap.preferences import HeatmapPoint
 from qw_waypoint_gen.models import Entity
 from qw_waypoint_gen.parsers.bsp_parser import CONTENTS_LAVA, CONTENTS_SLIME, BspModel, QuakeBsp
-from qw_waypoint_gen.sim.movement import ORIGIN_ABOVE_FLOOR, GroundInfo, MovementSimulator
+from qw_waypoint_gen.sim.movement import ORIGIN_ABOVE_FLOOR, STEP_HEIGHT, GroundInfo, MovementSimulator, MoveResult
 from qw_waypoint_gen.sim.rocket_jump import RocketAim
 
 # Every classname whose Frogbot spawn function calls AddToQue(), in the same
@@ -153,6 +155,7 @@ class Marker:
         rocket_aims: View angles per rocket jump path slot.
         airborne: True for markers in mid-air, which only flying bots reach.
         on_jump_pad: True for the markers on and above a jump pad.
+        heatmap_adjusted: Whether this custom marker was moved using demo data.
     """
 
     index: int
@@ -171,6 +174,7 @@ class Marker:
     rocket_aims: dict[int, RocketAim] = field(default_factory=dict)
     airborne: bool = False
     on_jump_pad: bool = False
+    heatmap_adjusted: bool = False
 
 
 def is_deathmatch_entity(entity: Entity) -> bool:
@@ -340,6 +344,7 @@ def build_custom_markers(
     entity_markers: list[Marker],
     grid: float = 128.0,
     max_total: int = MAX_TOTAL_MARKERS,
+    heatmap: list[HeatmapPoint] | None = None,
 ) -> list[Marker]:
     """Generate custom floor markers from world floor faces.
 
@@ -355,6 +360,7 @@ def build_custom_markers(
         entity_markers: Already-numbered entity markers.
         grid: Sampling grid spacing in map units.
         max_total: Hard cap on total marker count (engine queue limit).
+        heatmap: Optional observed player positions to guide local placement.
 
     Returns:
         list[Marker]: Custom markers numbered after the entity markers.
@@ -375,6 +381,9 @@ def build_custom_markers(
             break
         scale *= _SPACING_GROWTH
     placed = placed[:budget]
+    original = list(placed)
+    if heatmap:
+        placed = _nudge_towards_heatmap(placed, entity_positions, sim, heatmap, scale)
 
     first_index = len(entity_markers) + 1
     return [
@@ -386,9 +395,63 @@ def build_custom_markers(
             is_custom=True,
             in_liquid=ground.in_liquid,
             contents=ground.contents,
+            heatmap_adjusted=ground is not original[offset],
         )
         for offset, ground in enumerate(placed)
     ]
+
+
+def _nudge_towards_heatmap(
+    placed: list[GroundInfo],
+    entity_positions: list[Vec3],
+    sim: MovementSimulator,
+    heatmap: list[HeatmapPoint],
+    scale: float,
+) -> list[GroundInfo]:
+    """Move existing candidates at most 32 units, preserving their local spacing."""
+    updated = list(placed)
+    for i, ground in enumerate(placed):
+        if ground.in_liquid:
+            continue
+        nearby = []
+        for point in heatmap:
+            dx = point.position.x - ground.origin.x
+            dy = point.position.y - ground.origin.y
+            distance = math.hypot(dx, dy)
+            if 1.0 <= distance <= 32.0 and abs(point.position.z - ground.origin.z) <= 12.0:
+                nearby.append((math.log1p(point.seconds) / (1 + distance / 32), point))
+        nearby.sort(key=lambda pair: pair[0], reverse=True)
+        for _, point in nearby:
+            candidate = sim.snap_to_ground(
+                vec3(point.position.x, point.position.y, ground.origin.z + STEP_HEIGHT + 1),
+                max_drop=2 * STEP_HEIGHT + 2,
+            )
+            if (
+                candidate is None or candidate.in_liquid or candidate.contents in (CONTENTS_SLIME, CONTENTS_LAVA)
+                or abs(candidate.origin.z - ground.origin.z) > STEP_HEIGHT
+                or not _preserves_spacing(ground.origin, candidate.origin, updated, i, entity_positions, scale)
+            ):
+                continue
+            if (
+                not sim.has_clear_line(ground.origin, candidate.origin)
+                or sim.classify_move(ground.origin, candidate.origin) != MoveResult.WALK
+                or sim.classify_move(candidate.origin, ground.origin) != MoveResult.WALK
+            ):
+                continue
+            updated[i] = candidate
+            break
+    return updated
+
+
+def _preserves_spacing(
+    original: Vec3, candidate: Vec3, placed: list[GroundInfo], index: int, entities: list[Vec3], scale: float,
+) -> bool:
+    """Do not introduce a spacing violation or worsen a pre-existing one."""
+    others = [(ground.origin, _MIN_MARKER_SPACING * scale) for i, ground in enumerate(placed) if i != index]
+    others.extend((position, _ENTITY_CLEARANCE * scale if index == 0 else _MIN_MARKER_SPACING * scale)
+                  for position in entities)
+    return all(candidate.distance_to(position) + 1e-6 >= min(original.distance_to(position), spacing)
+               for position, spacing in others)
 
 
 def _place_custom(
