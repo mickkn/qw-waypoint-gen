@@ -5,3 +5,6 @@ out/
 .idea
 *.pyc
 __pycache__/
+*.exe
+*.html
+*.json

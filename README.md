@@ -100,6 +100,47 @@ routes in deathmatch (not CTF or race). Once the file is in place, change map an
 To refine a generated route, use KTX's in-game bot editor (`set k_fb_options 2`, editor
 mode) and save over the generated file.
 
+### Demo heatmaps
+
+`analyze-demo` analyzes one or more MVD recordings of the same map and creates a
+local, self-contained HTML overview and a JSON grid. The overview draws sampled
+player occupancy over the BSP's floor surfaces; use the **Min Z** and **Max Z**
+controls to separate stacked floors and hover over cells for their statistics.
+No demo is uploaded.
+
+The command requires the external, MIT-licensed
+[MVD Analyzer](https://github.com/galfthan/mvd_analyzer) `qw-analyze` executable.
+For example, build the version this integration was tested against with Go 1.25
+or newer (PowerShell):
+
+```powershell
+git clone https://github.com/galfthan/mvd_analyzer.git
+git -C mvd_analyzer checkout --detach 59c8a2417928265131a6048324f7f6e3ba2116df
+Push-Location mvd_analyzer
+(once) winget install -e --id GoLang.Go
+go build -o ..\qw-analyze.exe .\mvd-analytics\cmd\qw-analyze
+Pop-Location
+```
+
+Then analyze demos using the matching BSP:
+
+```powershell
+qw-wpgen analyze-demo maps\ztndm3.bsp demos\game1.mvd demos\game2.mvd --analyzer .\qw-analyze.exe
+```
+
+Open `ztndm3.heatmap.html` in a browser. `ztndm3.heatmap.json` contains the
+world-aligned 3D cells, their time-weighted mean player-origin positions, sample
+counts, and player-seconds; `--cell-size`, `--out`, and `--report` customize
+the grid and output paths. `.mvd.gz` files are also supported by `qw-analyze`.
+
+The grid counts alive-player time during the match, not route traversals:
+camping increases a cell's intensity, and jumps or falls are included. Gaps over
+250 ms are excluded rather than interpolated. The BSP stem must match the
+demo's reported map name, but matching names cannot prove the BSP is the exact
+same revision. Parser warnings are printed and recorded in the JSON report.
+Use the results to guide waypoint inspection or manual editing; they do **not**
+change generated waypoint files or certify that bots can follow a human route.
+
 ### Rocket jumps (experimental)
 
 `--rocket-jumps` adds rocket jumps to items that bots cannot otherwise reach, such as the

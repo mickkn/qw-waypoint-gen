@@ -19,11 +19,13 @@ from pathlib import Path
 
 import typer
 
+from qw_waypoint_gen.demo_heatmap import DemoAnalysisError, analyze_demos, map_floors
 from qw_waypoint_gen.exporters.frogbot_qc import write_frogbot_qc
 from qw_waypoint_gen.exporters.ktx_bot import write_ktx_bot
 from qw_waypoint_gen.generator import GenerationResult
 from qw_waypoint_gen.generator import GenerationSettings
 from qw_waypoint_gen.generator import generate_waypoints
+from qw_waypoint_gen.heatmap_view import render_heatmap
 from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS
 from qw_waypoint_gen.nav.markers import KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.zones import ZoneAssignmentError
@@ -138,6 +140,41 @@ def generate(
     typer.echo(json.dumps(summary, indent=2))
     if summary["problems"]:
         raise typer.Exit(code=1)
+
+
+@app.command("analyze-demo")
+def analyze_demo(
+    bsp_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Map BSP."),
+    demos: list[Path] = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="MVD demo files."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="HTML overview; defaults to <map>.heatmap.html."),
+    report: Path | None = typer.Option(None, "--report", help="JSON grid; defaults to <map>.heatmap.json."),
+    analyzer: str = typer.Option("qw-analyze", help="Path to the external qw-analyze executable."),
+    cell_size: float = typer.Option(64.0, help="3D heatmap cell size in map units."),
+) -> None:
+    """Analyze MVD player movement and render a map overview."""
+    html_path = out or Path(f"{bsp_file.stem.lower()}.heatmap.html")
+    json_path = report or Path(f"{bsp_file.stem.lower()}.heatmap.json")
+    inputs = {path.resolve() for path in [bsp_file, *demos]}
+    if html_path.resolve() == json_path.resolve() or {html_path.resolve(), json_path.resolve()} & inputs:
+        raise typer.BadParameter("Output paths must differ from each other and the input files")
+    try:
+        heatmap = analyze_demos(bsp_file, demos, analyzer, cell_size)
+        floors = map_floors(bsp_file)
+        html_path.write_text(render_heatmap(heatmap, floors), encoding="utf-8")
+        json_path.write_text(json.dumps(heatmap, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    except (DemoAnalysisError, BspParseError, OSError) as exc:
+        typer.echo(f"Demo analysis failed: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for demo in heatmap["demos"]:
+        if demo["analyzer_warnings"]:
+            typer.echo(f"{demo['file']}: {demo['analyzer_warnings']}", err=True)
+    typer.echo(json.dumps({
+        "map": heatmap["map"],
+        "demos": len(demos),
+        "cells": len(heatmap["cells"]),
+        "html": str(html_path),
+        "report": str(json_path),
+    }, indent=2))
 
 
 @app.command("batch")
