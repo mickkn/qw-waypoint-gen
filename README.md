@@ -78,14 +78,14 @@ the remaining maps continue.
 
 Options:
 
-| Option            | Default | Meaning                                       |
-|-------------------|---------|-----------------------------------------------|
-| `--format`        | `ktx`   | `ktx` (`<map>.bot`) or `frogbot` (`map_<map>.qc`) |
-| `--grid`          | 128     | Floor sampling grid spacing (map units)       |
-| `--link-distance` | 400     | Maximum straight-line path link distance      |
-| `--max-fall`      | ~264    | Maximum fall height allowed on paths          |
+| Option            | Default | Meaning                                                                                          |
+|-------------------|---------|--------------------------------------------------------------------------------------------------|
+| `--format`        | `ktx`   | `ktx` (`<map>.bot`) or `frogbot` (`map_<map>.qc`)                                                |
+| `--grid`          | 128     | Floor sampling grid spacing (map units)                                                          |
+| `--link-distance` | 400     | Maximum straight-line path link distance                                                         |
+| `--max-fall`      | ~264    | Maximum fall height allowed on paths                                                             |
 | `--rocket-jumps`  | off     | Experimental, `ktx` only: add rocket jumps to unreachable items, plus shortcuts to valuable ones |
-| `--workers`       | 0       | Batch only: process count; 0 = automatic, 1 = sequential |
+| `--workers`       | 0       | Batch only: process count; 0 = automatic, 1 = sequential                                         |
 
 `generate` prints a JSON summary (marker/path/zone/goal counts, unreachable items,
 constraint violations) and exits nonzero if any hard engine limit is violated.
