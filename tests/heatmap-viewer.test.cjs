@@ -1,0 +1,153 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const test = require("node:test");
+
+const root = path.join(__dirname, "..", "qw_waypoint_gen", "heatmap");
+const page = fs.readFileSync(path.join(root, "viewer.py"), "utf8");
+const shared = page.match(/<script>\r?\n"use strict";[\s\S]*?<\/script>/)[0]
+  .replace(/^<script>/, "").replace(/<\/script>$/, "");
+const library = fs.readFileSync(path.join(root, "vendor", "three.min.js"), "utf8");
+const viewer = fs.readFileSync(path.join(root, "vendor", "heatmap-3d.js"), "utf8");
+
+function openViewer(report, webgl = true) {
+  const elements = new Map();
+  const context2d = new Proxy({}, {get: () => () => {}});
+  function element(id) {
+    if (!elements.has(id)) elements.set(id, {
+      value: "", checked: true, hidden: id === "map", disabled: false,
+      clientWidth: 800, clientHeight: 600, options: [{value: ""}], handlers: {},
+      get length() { return this.options.length; },
+      set length(n) {
+        this.options.length = n;
+        if (!this.options.some(option => option.value === this.value)) this.value = "";
+      },
+      add(option) { this.options.push(option); },
+      addEventListener(event, callback) { (this.handlers[event] ||= []).push(callback); },
+      emit(event) { for (const callback of this.handlers[event] || []) callback({}); },
+      setAttribute() {}, appendChild() {}, replaceChildren() {}, getContext() { return context2d; }
+    });
+    return elements.get(id);
+  }
+  let lastScene;
+  const context = vm.createContext({
+    console, document: {getElementById: element, createElement: () => ({style: {}})},
+    window: {devicePixelRatio: 1, addEventListener() {}},
+    Option: function(text, value) { this.text = text; this.value = value; }
+  });
+  vm.runInContext(library, context);
+  context.THREE.WebGLRenderer = class {
+    constructor() { if (!webgl) throw new Error("no WebGL"); }
+    setClearColor() {} setPixelRatio() {} setSize() {}
+    render(scene) { lastScene = scene; }
+  };
+  vm.runInContext(shared.replace("__DATA__", JSON.stringify({report, surfaces: []})), context);
+  vm.runInContext(viewer, context);
+  return {element, evaluate: code => vm.runInContext(code, context),
+    arrows: () => lastScene.getObjectByName("route-direction-arrows"),
+    lines: () => lastScene.children.find(child => child.isLineSegments)};
+}
+
+function report() {
+  return {
+    map: "test", cell_size: 64,
+    cells: [{index: [0, 0, 0], position: [0, 0, 24], seconds: 1, samples: 1}],
+    demos: [{file: "one.mvd"}, {file: "two.mvd"}],
+    player_routes: [
+      {demo: "one.mvd", demo_index: 0, player: "same", player_id: "0:0", start_ms: 0, end_ms: 200,
+        trajectory: [[0, 0, 0, 24], [100, 10, 0, 34], [200, 20, 0, 24]]},
+      {demo: "two.mvd", demo_index: 1, player: "same", player_id: "1:0", start_ms: 0, end_ms: 200,
+        trajectory: [[0, 0, 10, 24], [200, 20, 10, 24]]}
+    ]
+  };
+}
+
+test("Three.js routes render with per-player colors and react to filters", () => {
+  const view = openViewer(report());
+  view.element("mode2d").emit("click");
+  assert.equal(view.element("map").hidden, false);
+  view.element("mode3d").emit("click");
+  assert.equal(view.element("view3d").hidden, false);
+  assert.equal(view.lines().geometry.getAttribute("position").count, 6);
+  const colors = view.lines().geometry.getAttribute("color").array;
+  assert.notDeepEqual([...colors.slice(0, 3)], [...colors.slice(12, 15)]);
+  view.element("route-demo").value = "0";
+  view.element("route-demo").emit("input");
+  assert.equal(view.element("route-player").options.length, 2);
+  assert.equal(view.lines().geometry.getAttribute("position").count, 4);
+  view.element("route-from").value = "0.05";
+  view.element("route-to").value = "0.15";
+  view.element("route-from").emit("input");
+  assert.deepEqual([...view.lines().geometry.getAttribute("position").array],
+    [5, 0, 29, 10, 0, 34, 10, 0, 34, 15, 0, 29]);
+  view.element("minz").value = "30";
+  view.element("minz").emit("input");
+  assert.deepEqual([...view.lines().geometry.getAttribute("position").array],
+    [6, 0, 30, 10, 0, 34, 10, 0, 34, 14, 0, 30]);
+  view.element("show-routes").checked = false;
+  view.element("show-routes").emit("input");
+  assert.equal(view.lines().geometry.getAttribute("position").count, 0);
+  view.element("show-heat").checked = false;
+  view.element("show-heat").emit("change");
+  assert.match(view.element("route-summary").textContent, /0 of 2/);
+});
+
+test("player selection stays distinct across demos and resets when excluded", () => {
+  const view = openViewer(report());
+  view.element("route-player").value = "1:0";
+  view.element("route-player").emit("input");
+  assert.equal(view.lines().geometry.getAttribute("position").count, 2);
+  view.element("route-demo").value = "0";
+  view.element("route-demo").emit("input");
+  assert.equal(view.evaluate("selectedRoutes().length"), 1);
+});
+
+test("invalid ranges draw no edges, top-down and WebGL fallback remain usable", () => {
+  const view = openViewer(report(), false);
+  assert.equal(view.element("mode3d").disabled, true);
+  assert.equal(view.element("map").hidden, false);
+  view.element("route-from").value = "1";
+  view.element("route-to").value = "0";
+  view.element("route-from").emit("input");
+  assert.equal(view.evaluate("routeEdges(routes[0]).length"), 0);
+  assert.match(view.element("route-summary").textContent, /From must not exceed To/);
+});
+
+test("older reports work without routes or geometry", () => {
+  const view = openViewer({map: "old", cells: [], cell_size: 64});
+  assert.equal(view.element("show-routes").disabled, true);
+  assert.equal(view.lines().geometry.getAttribute("position").count, 0);
+  assert.match(view.element("route-summary").textContent, /Re-run analyze-demo/);
+});
+
+test("direction arrows point forward, support pure vertical travel, and can be hidden", () => {
+  const data = report();
+  data.player_routes = [data.player_routes[0]];
+  data.player_routes[0].trajectory = [[0, 0, 0, 24], [100, 0, 0, 34], [200, 0, 0, 24]];
+  const view = openViewer(data);
+  const arrows = [...view.arrows().geometry.getAttribute("position").array];
+  assert.equal(arrows.length, 24);
+  assert.ok(arrows[5] > arrows[2], "first arrow points up");
+  assert.ok(arrows[17] < arrows[14], "second arrow points down");
+  view.element("route-color").value = "vertical";
+  view.element("route-color").emit("input");
+  const colors = view.lines().geometry.getAttribute("color").array;
+  assert.notDeepEqual([...colors.slice(0, 3)], [...colors.slice(6, 9)]);
+  assert.match(view.element("route-summary").textContent, /Green: up; red: down/);
+  view.element("mode2d").emit("click");
+  view.element("route-arrows").checked = false;
+  view.element("route-arrows").emit("input");
+  assert.equal(view.arrows().geometry.getAttribute("position").count, 0);
+});
+
+test("self-damage reports distinguish reconstructed events from unavailable data", () => {
+  const data = report();
+  data.demos[0].self_damage = {status: "available", source: "reconstructed",
+    events: [{time: 120, attacker: "runner", victim: "runner", weapon: "rl", isSelf: true}]};
+  data.demos[1].self_damage = {status: "unavailable: no damage stream", source: null, events: []};
+  const view = openViewer(data);
+  assert.equal(view.element("damage-summary").textContent, "1 self-damage event(s)");
+  assert.match(view.element("damage-status").textContent, /source: reconstructed/);
+  assert.match(view.element("damage-status").textContent, /unavailable: no damage stream/);
+});

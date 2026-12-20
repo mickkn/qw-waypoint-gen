@@ -176,7 +176,7 @@ def analyze_demo(
     bsp_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Map BSP."),
     demos: list[Path] = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="MVD demo files."),
     out: Path | None = typer.Option(None, "--out", "-o", help="HTML overview; defaults to <map>.heatmap.html."),
-    report: Path | None = typer.Option(None, "--report", help="JSON grid; defaults to <map>.heatmap.json."),
+    report: Path | None = typer.Option(None, "--report", help="JSON grid and routes; defaults to <map>.heatmap.json."),
     analyzer: str = typer.Option("qw-analyze", help="Path to the external qw-analyze executable."),
     cell_size: float = typer.Option(64.0, help="3D heatmap cell size in map units."),
 ) -> None:
@@ -202,6 +202,7 @@ def analyze_demo(
         "map": heatmap["map"],
         "demos": len(demos),
         "cells": len(heatmap["cells"]),
+        "player_routes": len(heatmap["player_routes"]),
         "rocket_jump_candidates": len(heatmap["rocket_jump_candidates"]),
         "html": str(html_path),
         "report": str(json_path),

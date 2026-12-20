@@ -113,6 +113,43 @@ to **Top-down view** for the floor overview and hover over its cells. Use
 works offline; if WebGL is unavailable, the top-down view is used instead.
 No demo is uploaded.
 
+Analysis enables the analyzer's projectile and beam streams so its existing
+damage reconstruction can run on demos without a recorded KTX damage log.
+Each JSON demo entry retains `self_damage` with availability status, damage
+`source` and the original self-damage events (match milliseconds). Expand
+**Self-damage** in the viewer to inspect them. Wire-measured damage takes
+precedence; reconstructed attribution remains an inference and may be
+incomplete or unavailable for unsupported modes or missing inputs.
+
+**Player routes** overlays recorded movement as player-colored lines in both the
+Three.js 3D map and the top-down view. Use **Demo**, **Player**, **From (s)** and
+**To (s)** to isolate a recording, player or match-time window; **Min Z** and
+**Max Z** also clip the routes. Turn off **Occupancy** for a clearer route view.
+The JSON includes `player_routes`: each continuous segment retains its demo,
+demo index, player name, unique player-stream ID, start/end milliseconds and
+`trajectory` samples in `[milliseconds, x, y, z]` order. This preserves movement
+for future route-frequency analysis or waypoint-link suggestions without
+automatically changing bot paths. Existing reports need to be regenerated.
+
+**Direction arrows** point forward along each moving edge in both views,
+including vertically in 3D. **Route colors: Up / down** uses green for ascent,
+red for descent and blue for level movement; the top-down view labels pure
+vertical movement `UP`/`DOWN`. Stationary edges have no arrow.
+Each route's `movement` array parallels its trajectory edges and records
+`start_ms`, `end_ms`, a normalized XYZ `direction` (zero when stationary),
+XYZ `velocity` in map units/second, and `vertical` (`up`, `down`, `level`).
+`rocket_jump_candidates` contains indices into the report's inferred jump
+list for the same player's overlapping flight in that demo. Empty indices
+mean no matching inference, not proof that no rocket jump occurred.
+Ascent alone cannot distinguish stairs, lifts, normal jumps or rocket jumps;
+keep **Inferred jumps** enabled to compare against shot/self-damage evidence.
+
+Routes use only samples from the same alive interval. They break at missing
+updates over 250 ms, duplicate timestamps and speeds above 2,000 map units per
+second (a heuristic for teleport/discontinuity detection, not a guarantee).
+They retain jumps and falls; collision and bot-movement validation would still
+be required before using them as waypoint links.
+
 The command requires the external, MIT-licensed
 [MVD Analyzer](https://github.com/galfthan/mvd_analyzer) `qw-analyze` executable.
 For example, build the version this integration was tested against with Go 1.25
@@ -269,6 +306,13 @@ required at runtime).
 
 ```bash
 pytest
+```
+
+The offline map viewer's route rendering and controls can also be checked with
+Node.js (no npm dependencies):
+
+```powershell
+node --test tests\heatmap-viewer.test.cjs
 ```
 
 Integration tests run against real maps when they are present in the sibling

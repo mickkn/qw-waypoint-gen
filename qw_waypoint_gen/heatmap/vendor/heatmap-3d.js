@@ -83,6 +83,54 @@
   endpointPoints.renderOrder = 3;
   jumpLines.add(endpointPoints);
   scene.add(jumpLines);
+  const routeGeometry = new THREE.BufferGeometry();
+  const routeLines = new THREE.LineSegments(routeGeometry, new THREE.LineBasicMaterial({
+    vertexColors: true, depthTest: false
+  }));
+  routeLines.renderOrder = 2;
+  scene.add(routeLines);
+  const arrowGeometry = new THREE.BufferGeometry();
+  const arrows = new THREE.LineSegments(arrowGeometry, routeLines.material);
+  arrows.renderOrder = 3;
+  arrows.name = "route-direction-arrows";
+  scene.add(arrows);
+  function updateRoutes() {
+    const positions = [], colors = [], arrowPositions = [], arrowColors = [];
+    const color = new THREE.Color();
+    if (showRoutes.checked) for (const route of selectedRoutes()) {
+      for (const [a, b] of routeEdges(route)) {
+        color.setStyle(edgeColor(route, a, b));
+        for (const point of [a, b]) {
+          positions.push(point[1], point[2], point[3]);
+          colors.push(color.r, color.g, color.b);
+        }
+        if (!routeArrows.checked) continue;
+        const start = new THREE.Vector3(a[1], a[2], a[3]);
+        const end = new THREE.Vector3(b[1], b[2], b[3]);
+        const direction = end.clone().sub(start), length = direction.length();
+        if (!length) continue;
+        direction.normalize();
+        const side = new THREE.Vector3().crossVectors(direction,
+          Math.abs(direction.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0)).normalize();
+        const head = Math.min(size*0.2, length*0.4), tip = start.clone().lerp(end, 0.5);
+        const base = tip.clone().addScaledVector(direction, -head);
+        for (const sign of [-1, 1]) {
+          const wing = base.clone().addScaledVector(side, sign*head*0.5);
+          arrowPositions.push(wing.x, wing.y, wing.z, tip.x, tip.y, tip.z);
+          arrowColors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+        }
+      }
+    }
+    routeGeometry.dispose();
+    routeGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    routeGeometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    routeGeometry.computeBoundingSphere();
+    arrowGeometry.dispose();
+    arrowGeometry.setAttribute("position", new THREE.Float32BufferAttribute(arrowPositions, 3));
+    arrowGeometry.setAttribute("color", new THREE.Float32BufferAttribute(arrowColors, 3));
+    arrowGeometry.computeBoundingSphere();
+    render();
+  }
   const sphere = new THREE.SphereGeometry(Math.max(size*0.16, 1), 10, 7);
   const heat = new THREE.InstancedMesh(sphere, new THREE.MeshBasicMaterial({
     depthTest: false
@@ -153,6 +201,10 @@
   });
   showGeometry.addEventListener("change", () => { world.visible = showGeometry.checked; render(); });
   showJumps.addEventListener("change", () => { jumpLines.visible = showJumps.checked; render(); });
+  showHeat.addEventListener("change", () => { heat.visible = showHeat.checked; render(); });
+  for (const control of routeControls) control.addEventListener("input", updateRoutes);
+  minInput.addEventListener("input", updateRoutes);
+  maxInput.addEventListener("input", updateRoutes);
   minInput.addEventListener("input", updateHeat);
   maxInput.addEventListener("input", updateHeat);
   window.addEventListener("resize", resize);
@@ -186,7 +238,7 @@
       const mouse = new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1);
       const ray = new THREE.Raycaster();
       ray.setFromCamera(mouse, camera);
-      const hit = ray.intersectObject(heat)[0];
+      const hit = heat.visible ? ray.intersectObject(heat)[0] : null;
       if (hit && hit.instanceId !== undefined) {
         const c = visibleCells[hit.instanceId];
         detail.textContent = `${c.seconds.toFixed(2)} player-seconds; mean (${c.position.map(v => v.toFixed(1)).join(", ")}); ${c.samples} intervals.`;
@@ -201,5 +253,6 @@
     render();
   }, {passive: false});
   updateHeat();
+  updateRoutes();
   resize();
 })();

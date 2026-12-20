@@ -46,6 +46,104 @@ def test_occupancy_weights_time_and_preserves_height_and_negative_cells(
     assert [demo["player_seconds"] for demo in report["demos"]] == [0.25, 0.25]
 
 
+def test_routes_keep_recorded_samples_and_distinguish_demos(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _result()
+    player = result["streams"]["players"][0]
+    player["name"] = "runner"
+    player["alive"] = [{"s": 0, "e": 1000}]
+    monkeypatch.setattr(demo_heatmap, "_read_demo", lambda *_: result)
+    report = analyze_demos(Path("testmap.bsp"), [Path("one.mvd"), Path("two.mvd")])
+    routes = report["player_routes"]
+    assert len(routes) == 4
+    assert {key: value for key, value in routes[0].items() if key != "movement"} == {
+        "demo": "one.mvd", "demo_index": 0, "player": "runner", "player_id": "0:0",
+        "start_ms": 0, "end_ms": 300,
+        "trajectory": [[0, -1, 2, 24], [100, -1, 2, 24], [200, 65, 2, 88], [300, 65, 2, 88]],
+    }
+    assert routes[1]["trajectory"] == [[800, 65, 2, 88], [900, 65, 2, 88]]
+    assert routes[2]["player_id"] == "1:0"
+    assert report["max_route_speed"] == 2000
+    assert [m["vertical"] for m in routes[0]["movement"]] == ["level", "up", "level"]
+    assert routes[0]["movement"][1]["velocity"] == [660, 0, 640]
+    assert routes[0]["movement"][1]["rocket_jump_candidates"] == []
+
+
+def test_route_movement_records_direction_and_vertical_speed() -> None:
+    trajectory = [[0, 0, 0, 24], [100, 3, 0, 28], [200, 3, 0, 18], [300, 3, 0, 18]]
+    movement = demo_heatmap._route_movement(trajectory, [])
+    assert movement[0]["direction"] == pytest.approx([0.6, 0, 0.8])
+    assert movement[0]["velocity"] == [30, 0, 40]
+    assert movement[1]["direction"] == [0, 0, -1]
+    assert movement[1]["velocity"] == [0, 0, -100]
+    assert movement[2]["direction"] == [0, 0, 0]
+    assert [m["vertical"] for m in movement] == ["up", "down", "level"]
+
+
+@pytest.mark.parametrize("source", ["ktx", "reconstructed"])
+def test_retains_self_damage_without_enemy_damage(source: str) -> None:
+    event = {"time": 120, "attacker": "runner", "victim": "runner", "weapon": "rl",
+             "isSelf": True, "damage": 30}
+    result = {"damage": {"source": source, "events": [
+        event, {"time": 150, "attacker": "enemy", "victim": "runner", "weapon": "rl", "isSelf": False},
+    ]}}
+    assert demo_heatmap._self_damage(result, Path("one.mvd")) == {
+        "status": "available", "source": source, "events": [event],
+    }
+    assert demo_heatmap._self_damage({"damage": {"source": source, "events": []}}, Path("one.mvd")) == {
+        "status": "available", "source": source, "events": [],
+    }
+
+
+def test_rejects_malformed_self_damage() -> None:
+    with pytest.raises(DemoAnalysisError, match="invalid self-damage"):
+        demo_heatmap._self_damage({"damage": {"events": [
+            {"time": 120, "attacker": "runner", "victim": "enemy", "weapon": "rl", "isSelf": True},
+        ]}}, Path("one.mvd"))
+
+
+def test_route_movement_links_only_overlapping_same_player_demo_jumps(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _result()
+    result["streams"]["players"][0].update(name="runner", alive=[{"s": 0, "e": 1000}])
+    monkeypatch.setattr(demo_heatmap, "_read_demo", lambda *_: result)
+    monkeypatch.setattr(demo_heatmap, "detect_rocket_jumps", lambda *_: ([
+        {"player": "runner", "trajectory": [[100, -1, 2, 24], [200, 65, 2, 88]], "land_ms": 200},
+        {"player": "other", "trajectory": [[100, -1, 2, 24], [200, 65, 2, 88]], "land_ms": 200},
+    ], "analyzed"))
+    report = analyze_demos(Path("testmap.bsp"), [Path("one.mvd"), Path("two.mvd")])
+    assert [m["rocket_jump_candidates"] for m in report["player_routes"][0]["movement"]] == [[], [0], []]
+    assert [m["rocket_jump_candidates"] for m in report["player_routes"][2]["movement"]] == [[], [2], []]
+    assert report["player_routes"][1]["movement"][0]["rocket_jump_candidates"] == []
+
+
+@pytest.mark.parametrize(
+    ("times", "xs", "alive", "expected"),
+    [
+        ([0, 100, 200, 300], [0, 10, 20, 30], [(0, 150), (150, 400)], [[0, 100], [200, 300]]),
+        ([0, 100, 200, 300], [0, 10, 1000, 1010], [(0, 400)], [[0, 100], [200, 300]]),
+        ([0, 100, 100, 200], [0, 10, 20, 30], [(0, 300)], [[0, 100], [100, 200]]),
+        ([0, 100, 200], [0, 10, 20], [(50, 200)], []),
+        ([0, 250, 500], [0, 500, 1000], [(0, 600)], [[0, 250, 500]]),
+        ([0, 251], [0, 1], [(0, 600)], []),
+    ],
+)
+def test_route_discontinuities(
+    times: list[int], xs: list[float], alive: list[tuple[int, int]], expected: list[list[int]],
+) -> None:
+    segments = demo_heatmap._route_segments(times, xs, [0.0]*len(times), [24.0]*len(times), alive)
+    assert [[p[0] for p in segment] for segment in segments] == expected
+
+
+def test_routes_distinguish_same_named_players(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _result()
+    player = result["streams"]["players"][0]
+    player["name"] = "same"
+    player["alive"] = [{"s": 0, "e": 1000}]
+    result["streams"]["players"].append(player.copy())
+    monkeypatch.setattr(demo_heatmap, "_read_demo", lambda *_: result)
+    report = analyze_demos(Path("testmap.bsp"), [Path("one.mvd")])
+    assert {r["player_id"] for r in report["player_routes"]} == {"0:0", "0:1"}
+
+
 @pytest.mark.parametrize("size", [0.0, -1.0, float("nan"), float("inf")])
 def test_rejects_invalid_cell_sizes(size: float) -> None:
     with pytest.raises(DemoAnalysisError, match="Cell size"):
@@ -82,7 +180,7 @@ def test_rejects_wrong_map_or_bad_tracks(
 
 def test_external_parser_output_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     def run_ok(args: list[str], *, stdout: Any, stderr: Any, check: bool) -> subprocess.CompletedProcess[bytes]:
-        assert args == ["parser", "-include", "positions", "one.mvd"]
+        assert args == ["parser", "-include", "positions,projectiles,beams", "one.mvd"]
         stdout.write(json.dumps(_result()).encode())
         stderr.write(b"parser warning")
         return subprocess.CompletedProcess(args, 0)
@@ -90,6 +188,7 @@ def test_external_parser_output_and_errors(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(demo_heatmap.subprocess, "run", run_ok)
     report = analyze_demos(Path("testmap.bsp"), [Path("one.mvd")], "parser")
     assert report["demos"][0]["analyzer_warnings"] == "parser warning"
+    assert report["demos"][0]["self_damage"]["status"] == "unavailable: no damage stream"
 
     def run_failed(args: list[str], *, stdout: Any, stderr: Any, check: bool) -> subprocess.CompletedProcess[bytes]:
         stderr.write(b"bad demo")
@@ -113,7 +212,12 @@ def test_cli_writes_html_and_json(tmp_path: Path, collision_bsp: bytes, monkeypa
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["cells"] == 2
-    assert json.loads(report.read_text(encoding="utf-8"))["map"] == "testmap"
+    assert json.loads(result.stdout)["player_routes"] == 1
+    saved_report = json.loads(report.read_text(encoding="utf-8"))
+    assert saved_report["map"] == "testmap"
+    assert saved_report["player_routes"][0]["trajectory"] == [[100, -1, 2, 24], [200, 65, 2, 88]]
+    assert saved_report["player_routes"][0]["movement"][0]["vertical"] == "up"
+    assert saved_report["player_routes"][0]["movement"][0]["velocity"] == [660, 0, 640]
     assert "player occupancy" in html.read_text(encoding="utf-8")
 
 
@@ -158,4 +262,11 @@ def test_html_bundles_viewer_and_library() -> None:
     assert 'id="mode3d"' in html
     assert 'id="show-jumps"' in html
     assert 'id="jump-list"' in html
+    assert 'id="show-routes"' in html
+    assert 'id="show-heat"' in html
+    assert 'id="route-player"' in html
+    assert 'id="route-arrows"' in html
+    assert 'id="route-color"' in html
+    assert 'id="damage-summary"' in html
+    assert "THREE.LineSegments" in html
     assert "__VIEWER__" not in html
