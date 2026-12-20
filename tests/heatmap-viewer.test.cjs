@@ -18,7 +18,7 @@ function openViewer(report, webgl = true) {
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
       value: "", checked: id !== "selected-paths", hidden: id === "map", disabled: false,
-      clientWidth: 800, clientHeight: 600, options: [{value: ""}], handlers: {},
+      clientWidth: 800, clientHeight: 600, options: [{value: ""}], handlers: {}, attributes: {},
       get length() { return this.options.length; },
       set length(n) {
         this.options.length = n;
@@ -27,7 +27,8 @@ function openViewer(report, webgl = true) {
       add(option) { this.options.push(option); },
       addEventListener(event, callback) { (this.handlers[event] ||= []).push(callback); },
       emit(event, data = {}) { for (const callback of this.handlers[event] || []) callback(data); },
-      setAttribute() {}, appendChild() {}, replaceChildren() {}, getContext() { return context2d; },
+      setAttribute(name, value) { this.attributes[name] = value; },
+      appendChild() {}, replaceChildren() {}, getContext() { return context2d; },
       setPointerCapture() {}, getBoundingClientRect() { return {left: 0, top: 0, width: 800, height: 600}; }
     });
     return elements.get(id);
@@ -254,6 +255,21 @@ test("editor blocks unsafe exports and reports structural issues", () => {
   assert.equal(view.downloaded(), "");
   assert.match(view.element("editor-status").textContent, /unsupported commands/);
   assert.match(view.element("editor-status").textContent, /no zone/);
+});
+
+test("path flag help opens and closes with accessible state", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: []};
+  const view = openViewer(data);
+  const toggle = view.element("editor-path-help-toggle"), help = view.element("editor-path-help");
+  help.hidden = true;
+  toggle.emit("click");
+  assert.equal(help.hidden, false);
+  assert.equal(toggle.attributes["aria-expanded"], "true");
+  assert.equal(toggle.attributes["aria-label"], "Hide path flag help");
+  toggle.emit("click");
+  assert.equal(help.hidden, true);
+  assert.equal(toggle.attributes["aria-expanded"], "false");
 });
 
 test("floor placement and numeric selection work without changing entity markers", () => {

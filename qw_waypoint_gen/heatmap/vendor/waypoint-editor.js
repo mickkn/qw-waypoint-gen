@@ -10,6 +10,12 @@
   let destinationSource = null;
   const markerFlags = "u6btefn", pathFlags = "w6rjva";
   function status(message) { el("status").textContent = message; }
+  el("path-help-toggle").addEventListener("click", () => {
+    const help = el("path-help");
+    help.hidden = !help.hidden;
+    el("path-help-toggle").setAttribute("aria-expanded", String(!help.hidden));
+    el("path-help-toggle").setAttribute("aria-label", help.hidden ? "Show path flag help" : "Hide path flag help");
+  });
   function fail(message) { throw new Error(message); }
   function selected() {
     const marker = waypointByIndex.get(selectedWaypoint);

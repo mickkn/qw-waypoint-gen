@@ -97,6 +97,14 @@ header > details.demo-only { margin-top: 6px; }
 #editor .controls { gap: 8px; }
 #editor input[type="number"] { width: 76px; }
 #editor input[type="text"] { width: 82px; }
+#editor .info-button {
+  min-width: 24px; min-height: 24px; padding: 0; border-radius: 50%;
+  color: var(--accent); font-size: 13px;
+}
+.flag-help { margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-raised); }
+.flag-help p, .flag-help ul { margin: 0 0 8px; font-size: 12px; }
+.flag-help ul { padding-left: 18px; }
+.flag-help p:last-child { margin-bottom: 0; }
 #editor-export { color: #082025; background: var(--accent); border-color: var(--accent); }
 #editor-export:hover:not(:disabled) { background: #8be5eb; }
 #editor-delete, #editor-unlink { color: #ffc2bf; }
@@ -196,8 +204,23 @@ when entering a number manually, check the flags yourself. Paths are not movemen
 <div class="controls">
 <label>Destination # <input id="editor-destination" type="number" min="1" step="1"></label>
 <label>Path flags <input id="editor-path-flags" type="text" size="7"></label>
+<button id="editor-path-help-toggle" class="info-button" type="button" aria-label="Show path flag help"
+  aria-expanded="false" aria-controls="editor-path-help">i</button>
 <button id="editor-link" type="button">Add/update path</button>
 <button id="editor-unlink" type="button">Remove path</button>
+</div>
+<div id="editor-path-help" class="flag-help" hidden>
+<p>Leave empty for no flags, or combine these lowercase letters:</p>
+<ul>
+<li><strong>w</strong> &mdash; water jump</li>
+<li><strong>6</strong> &mdash; DM6 door</li>
+<li><strong>r</strong> &mdash; rocket jump</li>
+<li><strong>j</strong> &mdash; jump ledge</li>
+<li><strong>v</strong> &mdash; vertical platform</li>
+<li><strong>a</strong> &mdash; angle hint</li>
+</ul>
+<p>Rocket jumps and angle hints may need extra path metadata. The editor cannot configure it;
+removing a flag can remove its existing metadata. Flags alone do not ensure a usable route.</p>
 </div>
 </section>
 <p id="editor-status" role="status"></p>

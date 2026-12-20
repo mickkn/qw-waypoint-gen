@@ -287,5 +287,9 @@ def test_html_bundles_viewer_and_library() -> None:
     assert 'id="route-arrows"' in html
     assert 'id="route-color"' in html
     assert 'id="damage-summary"' in html
+    assert 'aria-controls="editor-path-help"' in html
+    assert 'id="editor-path-help" class="flag-help" hidden' in html
+    for description in ("water jump", "DM6 door", "rocket jump", "jump ledge", "vertical platform", "angle hint"):
+        assert description in html
     assert "THREE.LineSegments" in html
     assert "__VIEWER__" not in html
