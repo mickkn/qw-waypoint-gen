@@ -19,6 +19,7 @@
     canvas.hidden = false;
     reset.hidden = true;
     geometryControl.hidden = true;
+    document.getElementById("editor-pick").disabled = true;
     detail.textContent = "3D view unavailable (WebGL): " + error.message;
     draw();
     return;
@@ -40,11 +41,12 @@
   const clipHigh = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   const jumpLow = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   const jumpHigh = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
-  const vertices = [], colors = [];
+  const vertices = [], colors = [], floorTriangles = [];
   for (const surface of surfaces) {
     const normal = surface.normal || [0, 0, 1];
     const shade = 0.3 + 0.22 * Math.abs(normal[2]);
     for (let i = 1; i < surface.vertices.length-1; i++) {
+      floorTriangles.push(surface.floor);
       for (const v of [surface.vertices[0], surface.vertices[i], surface.vertices[i+1]]) {
         vertices.push(...v);
         colors.push(shade*0.75, shade*0.86, shade);
@@ -97,7 +99,7 @@
   const waypointGeometry = new THREE.SphereGeometry(Math.max(size*0.12, 4), 10, 7);
   const waypointPoints = new THREE.InstancedMesh(waypointGeometry, new THREE.MeshBasicMaterial({
     depthTest: false
-  }), waypoints.length);
+  }), Math.max(300, waypoints.length));
   waypointPoints.name = "waypoint-markers";
   waypointPoints.frustumCulled = false;
   waypointPoints.renderOrder = 4;
@@ -147,6 +149,7 @@
     waypointLineGeometry.computeBoundingSphere();
     render();
   }
+  waypointChanged = updateWaypoints;
   function updateRoutes() {
     const positions = [], colors = [], arrowPositions = [], arrowColors = [];
     const color = new THREE.Color();
@@ -297,12 +300,19 @@
       const mouse = new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1);
       const ray = new THREE.Raycaster();
       ray.setFromCamera(mouse, camera);
+      const floorHit = waypointPlacementActive ? ray.intersectObject(world).find(hit => floorTriangles[hit.faceIndex] &&
+        hit.point.z + 24 >= Number(minInput.value) && hit.point.z + 24 <= Number(maxInput.value)) : null;
+      if (waypointPlacementActive && waypointPlacement(floorHit ? floorHit.point : null)) {
+        drag = null;
+        return;
+      }
       const waypointHit = showWaypoints.checked ? ray.intersectObject(waypointPoints)[0] : null;
       const hit = heat.visible ? ray.intersectObject(heat)[0] : null;
       if (waypointHit && waypointHit.instanceId !== undefined) {
         const marker = visibleWaypoints[waypointHit.instanceId];
         selectedWaypoint = marker.index;
         detail.textContent = waypointDetail(marker);
+        waypointSelected();
         updateWaypoints();
       } else if (hit && hit.instanceId !== undefined) {
         const c = visibleCells[hit.instanceId];

@@ -128,6 +128,29 @@ displays the stored graph, not a guarantee that a bot can traverse it.
 
 ![3D waypoint visualization for dm4](imgs/waypoints-visualize.jpg)
 
+#### Editing waypoints
+
+Open **Waypoint editor** in a newly generated visualization. Select a marker
+in either view, then add a custom marker using coordinates or **Place on 3D
+floor**, move or delete a custom marker, edit its zone, goal or marker flags,
+or add/remove a directed path to another marker number. Use **Undo** to
+reverse edits. Entity markers cannot be moved or deleted because KTX assigns
+their indices from the map. Deleting a custom marker also removes incoming
+paths and renumbers later custom markers and references.
+
+**Check route** checks KTX marker, path and zone limits and warns about paths
+to markers with no exits. **Export .bot** downloads a separate
+`<map>.edited.bot`; it does not overwrite the source. Export is blocked if
+the file contains unsupported commands or unassigned path metadata that
+would otherwise be lost. To install, rename the exported file to the map's
+`.bot` name and put it in the server's KTX routes directory.
+
+Floor placement uses visible render geometry and puts the marker origin 24
+units above the clicked surface. Neither placement nor edited paths are
+collision-tested or bot-movement-tested. Use the same BSP/entity setup as the
+server, check difficult routes in game, and keep a backup of the original file.
+Regenerate older visualization HTML files to get the editor.
+
 ### Demo heatmaps
 
 `analyze-demo` analyzes one or more MVD recordings of the same map and creates a

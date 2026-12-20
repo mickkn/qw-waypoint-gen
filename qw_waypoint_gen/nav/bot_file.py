@@ -54,17 +54,27 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
                 raise BotFileError(f"line {line_number}: invalid marker coordinates") from exc
             if not all(math.isfinite(value) for value in position):
                 raise BotFileError(f"line {line_number}: marker coordinates must be finite")
+            rounded = [math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5) for value in position]
             markers.append({
-                "index": len(markers) + 1, "position": position, "classname": "marker",
+                "index": len(markers) + 1, "position": rounded, "classname": "marker",
                 "custom": True, "zone": 0, "goal": 0, "flags": "", "paths": [],
                 "position_estimated": False,
             })
 
     paths: dict[tuple[int, int], dict[str, Any]] = {}
     ignored: set[str] = set()
+    death_height: int | None = None
     for line_number, tokens in commands:
         command = tokens[0].lower()
-        if command in ("createmarker", "setmapdeathheight"):
+        if command == "createmarker":
+            continue
+        if command == "setmapdeathheight":
+            try:
+                if len(tokens) != 2:
+                    raise ValueError("expected one integer")
+                death_height = int(tokens[1])
+            except ValueError as exc:
+                raise BotFileError(f"line {line_number}: invalid SetMapDeathHeight: {exc}") from exc
             continue
         sizes = {"setzone": 3, "setgoal": 3, "setmarkerflag": 3, "setmarkerpath": 4,
                  "setmarkerpathflags": 4, "setrocketjumppathfields": 6,
@@ -82,7 +92,7 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
             if command in ("setzone", "setgoal"):
                 marker[command[3:]] = int(tokens[2])
             elif command == "setmarkerflag":
-                marker["flags"] = tokens[2]
+                marker["flags"] = "".join(dict.fromkeys(c for c in tokens[2] if c in "u6btefn"))
             elif command == "setmarkerpath":
                 slot, dest = int(tokens[2]), int(tokens[3])
                 if not 0 <= slot < 8 or not 1 <= dest <= len(markers):
@@ -93,7 +103,10 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
                 slot = int(tokens[2])
                 if not 0 <= slot < 8:
                     raise ValueError(f"invalid path slot {slot}")
-                paths.setdefault((index, slot), {"slot": slot, "flags": ""})["flags"] = tokens[3]
+                path = paths.setdefault((index, slot), {"slot": slot, "flags": ""})
+                path["flags"] = "".join(dict.fromkeys(c for c in tokens[3] if c in "w6rjva"))
+                if "r" in tokens[3]:
+                    path["rocket_jump"] = [78.25, -1.0, path.get("rocket_jump", [0, 0, 0])[2]]
             elif command == "setmarkerviewofs":
                 offset = float(tokens[2])
                 if not math.isfinite(offset):
@@ -118,4 +131,8 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
     for (index, _), path in sorted(paths.items()):
         if "to" in path:
             markers[index - 1]["paths"].append(path)
-    return {"file": bot_path.name, "markers": markers, "ignored_commands": sorted(ignored)}
+        else:
+            ignored.add(f"metadata on empty path {index}:{path['slot']}")
+    return {
+        "file": bot_path.name, "markers": markers, "ignored_commands": sorted(ignored), "death_height": death_height,
+    }

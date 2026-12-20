@@ -10,6 +10,7 @@ const shared = page.match(/<script>\r?\n"use strict";[\s\S]*?<\/script>/)[0]
   .replace(/^<script>/, "").replace(/<\/script>$/, "");
 const library = fs.readFileSync(path.join(root, "vendor", "three.min.js"), "utf8");
 const viewer = fs.readFileSync(path.join(root, "vendor", "heatmap-3d.js"), "utf8");
+const editor = fs.readFileSync(path.join(root, "vendor", "waypoint-editor.js"), "utf8");
 
 function openViewer(report, webgl = true) {
   const elements = new Map();
@@ -30,12 +31,15 @@ function openViewer(report, webgl = true) {
     });
     return elements.get(id);
   }
-  let lastScene;
+  let lastScene, downloaded = "";
   const context = vm.createContext({
     console, document: {getElementById: element, createElement: () => ({style: {}})},
-    window: {devicePixelRatio: 1, addEventListener() {}},
+    window: {devicePixelRatio: 1, addEventListener() {}, confirm: () => true},
+    Blob: class { constructor(parts) { downloaded = parts.join(""); } },
+    URL: {createObjectURL: () => "blob:test", revokeObjectURL() {}}, setTimeout() {},
     Option: function(text, value) { this.text = text; this.value = value; }
   });
+  context.document.createElement = () => ({style: {}, click() {}});
   vm.runInContext(library, context);
   context.THREE.WebGLRenderer = class {
     constructor() { if (!webgl) throw new Error("no WebGL"); }
@@ -43,12 +47,13 @@ function openViewer(report, webgl = true) {
     render(scene) { lastScene = scene; }
   };
   vm.runInContext(shared.replace("__DATA__", JSON.stringify({report, surfaces: []})), context);
+  vm.runInContext(editor, context);
   vm.runInContext(viewer, context);
   return {element, evaluate: code => vm.runInContext(code, context),
     arrows: () => lastScene.getObjectByName("route-direction-arrows"),
     waypointPoints: () => lastScene.getObjectByName("waypoint-markers"),
     waypointPaths: () => lastScene.getObjectByName("waypoint-paths"),
-    lines: () => lastScene.children.find(child => child.isLineSegments)};
+    lines: () => lastScene.children.find(child => child.isLineSegments), downloaded: () => downloaded};
 }
 
 function report() {
@@ -177,4 +182,78 @@ test("waypoint overlay shows directed paths, filters, and selected marker detail
   view.element("show-waypoints").checked = false;
   view.element("show-waypoints").emit("change");
   assert.equal(view.waypointPoints().count, 0);
+});
+
+test("editor adds, links, deletes and renumbers custom markers with undo and safe export", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], death_height: -800, markers: [
+    {index: 1, position: [0, 0, 24], classname: "item_health", custom: false, zone: 1, goal: 2,
+      flags: "", paths: [{slot: 0, to: 2, flags: "r", angle_hint: 20, rocket_jump: [70, 90, 0]}]},
+    {index: 2, position: [100, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: [{slot: 1, to: 1, flags: ""}], view_offset: 30}
+  ]};
+  const view = openViewer(data);
+  view.evaluate("selectedWaypoint = 2; waypointSelected()");
+  view.element("editor-x").value = "200";
+  view.element("editor-y").value = "0";
+  view.element("editor-z").value = "24";
+  view.element("editor-add").emit("click");
+  assert.equal(view.waypointPoints().count, 3);
+  assert.equal(view.evaluate("selectedWaypoint"), 3);
+  view.element("editor-destination").value = "1";
+  view.element("editor-path-flags").value = "j";
+  view.element("editor-link").emit("click");
+  assert.equal(view.evaluate("waypoints[2].paths[0].to"), 1);
+  view.evaluate("selectedWaypoint = 2; waypointSelected()");
+  view.element("editor-delete").emit("click");
+  assert.equal(view.waypointPoints().count, 2);
+  assert.equal(view.evaluate("waypoints[1].index"), 2);
+  assert.equal(view.evaluate("waypoints[0].paths.length"), 0);
+  view.element("editor-undo").emit("click");
+  assert.equal(view.waypointPoints().count, 3);
+  assert.equal(view.evaluate("waypoints[0].paths[0].to"), 2);
+  view.element("editor-export").emit("click");
+  assert.match(view.downloaded(), /SetMapDeathHeight -800/);
+  assert.match(view.downloaded(), /SetMarkerViewOfs 2 30/);
+  assert.match(view.downloaded(), /SetRocketJumpPathFields 1 0 70 90 0/);
+  assert.match(view.downloaded(), /SetMarkerPathAngleHint 1 0 20\nSetMarkerPathFlags 1 0 r\n/);
+  assert.match(view.downloaded(), /SetMarkerPathFlags 3 0 j/);
+  view.evaluate("selectedWaypoint = 1; waypointSelected()");
+  view.element("editor-delete").emit("click");
+  assert.match(view.element("editor-status").textContent, /Entity markers cannot be deleted/);
+});
+
+test("editor blocks unsafe exports and reports structural issues", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: ["unknown"], markers: [
+    {index: 1, position: [0, 0, 24], classname: "marker", custom: true, zone: 0, goal: 0,
+      flags: "", paths: [{slot: 0, to: 1, flags: ""}]}
+  ]};
+  const view = openViewer(data);
+  view.element("editor-export").emit("click");
+  assert.equal(view.downloaded(), "");
+  assert.match(view.element("editor-status").textContent, /unsupported commands/);
+  assert.match(view.element("editor-status").textContent, /no zone/);
+});
+
+test("floor placement and numeric selection work without changing entity markers", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "item_health", custom: false, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const view = openViewer(data);
+  view.element("editor-select-index").value = "1";
+  view.element("editor-select").emit("click");
+  assert.equal(view.evaluate("selectedWaypoint"), 1);
+  view.element("editor-pick").emit("click");
+  assert.equal(view.evaluate("waypointPlacementActive"), true);
+  view.evaluate("waypointPlacement({x: -10.5, y: 30, z: 8})");
+  assert.deepEqual([...view.evaluate("waypoints[1].position")], [-11, 30, 32]);
+  assert.equal(view.evaluate("waypointPlacementActive"), false);
+  assert.equal(view.waypointPoints().count, 2);
+  view.element("editor-select-index").value = "1";
+  view.element("editor-select").emit("click");
+  view.element("editor-move").emit("click");
+  assert.match(view.element("editor-status").textContent, /cannot be moved/);
 });

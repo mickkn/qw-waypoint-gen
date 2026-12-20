@@ -16,7 +16,9 @@ def render_heatmap(report: dict[str, Any], surfaces: list[dict[str, Any]]) -> st
     library = assets.joinpath("three.min.js").read_text(encoding="utf-8")
     license_text = assets.joinpath("THREE-LICENSE.txt").read_text(encoding="utf-8")
     viewer = assets.joinpath("heatmap-3d.js").read_text(encoding="utf-8")
+    editor = assets.joinpath("waypoint-editor.js").read_text(encoding="utf-8")
     return (_PAGE.replace("__LICENSE__", license_text).replace("__THREE__", library).replace("__VIEWER__", viewer)
+            .replace("__EDITOR__", editor)
             .replace("__TITLE__", html.escape(str(report["map"]))).replace("__DATA__", data)
             .replace("__BODY_CLASS__", "waypoint-only" if report.get("waypoint_only") else "")
             .replace("__VIEW_TITLE__", "waypoints" if report.get("waypoint_only") else "player occupancy"))
@@ -41,6 +43,10 @@ canvas[hidden], [hidden] { display: none; }
 button { cursor: pointer; }
 #detail { min-height: 18px; }
 .waypoint-only .demo-only { display: none; }
+#editor { margin: 10px 0; padding: 10px; border: 1px solid #536474; }
+#editor .controls { gap: 8px; margin: 8px 0; }
+#editor input[type="number"] { width: 70px; }
+#editor-status { color: #ffcd7a; white-space: pre-wrap; }
 </style>
 </head>
 <body class="__BODY_CLASS__">
@@ -72,6 +78,37 @@ button { cursor: pointer; }
 </div>
 <p id="detail">3D: drag to orbit, right-drag to pan, scroll to zoom, click a point for details.</p>
 <p id="waypoint-summary" hidden></p>
+<details id="editor" hidden>
+<summary>Waypoint editor</summary>
+<p>Changes stay in this page until exported. Coordinates are player origins. Changes are not collision-tested.</p>
+<div class="controls">
+<button id="editor-add" type="button">Add marker at coordinates</button>
+<button id="editor-pick" type="button">Place on 3D floor</button>
+<button id="editor-delete" type="button">Delete selected</button>
+<button id="editor-undo" type="button">Undo</button>
+<button id="editor-validate" type="button">Check route</button>
+<button id="editor-export" type="button">Export .bot</button>
+</div>
+<div class="controls">
+<label>Marker # <input id="editor-select-index" type="number" min="1" step="1"></label>
+<button id="editor-select" type="button">Select marker</button>
+<label>X <input id="editor-x" type="number" step="1"></label>
+<label>Y <input id="editor-y" type="number" step="1"></label>
+<label>Z <input id="editor-z" type="number" step="1"></label>
+<button id="editor-move" type="button">Move selected</button>
+<label>Zone <input id="editor-zone" type="number" min="0" max="24" step="1"></label>
+<label>Goal <input id="editor-goal" type="number" min="0" max="24" step="1"></label>
+<label>Marker flags <input id="editor-flags" type="text" size="7"></label>
+<button id="editor-apply" type="button">Apply marker settings</button>
+</div>
+<div class="controls">
+<label>Destination # <input id="editor-destination" type="number" min="1" step="1"></label>
+<label>Path flags <input id="editor-path-flags" type="text" size="7"></label>
+<button id="editor-link" type="button">Add/update path</button>
+<button id="editor-unlink" type="button">Remove path</button>
+</div>
+<p id="editor-status" role="status"></p>
+</details>
 <p class="demo-only" id="route-summary"></p>
 <details class="demo-only"><summary>Player route colors</summary><div id="route-legend"></div></details>
 <details class="demo-only"><summary id="jump-summary"></summary><p id="jump-status"></p><ul id="jump-list"></ul></details>
@@ -92,6 +129,10 @@ const showWaypoints = document.getElementById("show-waypoints");
 const showWaypointPaths = document.getElementById("show-waypoint-paths");
 const selectedPaths = document.getElementById("selected-paths");
 let selectedWaypoint = null;
+let waypointChanged = () => {};
+let waypointSelected = () => {};
+let waypointPlacement = () => false;
+let waypointPlacementActive = false;
 for (const id of ["waypoint-control", "waypoint-path-control", "waypoint-selection-control", "waypoint-summary"]) {
   document.getElementById(id).hidden = !waypointData;
 }
@@ -376,6 +417,7 @@ canvas.addEventListener("mousemove", e => {
     if (visible.length) {
       selectedWaypoint = visible[0].marker.index;
       detail.textContent = waypointDetail(visible[0].marker);
+      waypointSelected();
       draw();
     }
   });
@@ -391,6 +433,7 @@ minInput.addEventListener("input", () => { updateRouteSummary(); if (!canvas.hid
 maxInput.addEventListener("input", () => { updateRouteSummary(); if (!canvas.hidden) draw(); });
 window.addEventListener("resize", () => { if (!canvas.hidden) draw(); });
 </script>
+<script>__EDITOR__</script>
 <script>__VIEWER__</script>
 </body>
 </html>

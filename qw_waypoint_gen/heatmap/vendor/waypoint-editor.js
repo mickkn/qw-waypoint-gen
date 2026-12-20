@@ -1,0 +1,232 @@
+/* Offline KTX route editing; the server's entity markers keep their indices. */
+"use strict";
+(() => {
+  if (!waypointData) return;
+  const el = id => document.getElementById("editor-" + id);
+  const panel = document.getElementById("editor");
+  panel.hidden = false;
+  const history = [];
+  let placing = false;
+  const markerFlags = "u6btefn", pathFlags = "w6rjva";
+  function status(message) { el("status").textContent = message; }
+  function fail(message) { throw new Error(message); }
+  function selected() {
+    const marker = waypointByIndex.get(selectedWaypoint);
+    if (!marker) fail("Select a marker first.");
+    return marker;
+  }
+  function integer(id, min, max) {
+    const text = String(el(id).value).trim(), n = Number(text);
+    if (!text || !Number.isInteger(n) || n < min || n > max) fail(`${id} must be an integer from ${min} to ${max}.`);
+    return n;
+  }
+  function coordinate(id) {
+    const text = String(el(id).value).trim(), n = Number(text);
+    if (!text || !Number.isFinite(n)) fail(`${id} must be a finite number.`);
+    return roundCoordinate(n);
+  }
+  function roundCoordinate(value) { return value < 0 ? -Math.round(-value) : Math.round(value); }
+  function flags(id, allowed) {
+    const value = el(id).value.trim();
+    if ([...value].some(c => !allowed.includes(c))) fail(`Invalid ${id}; allowed: ${allowed}.`);
+    return [...new Set(value)].join("");
+  }
+  function snapshot() {
+    history.push(JSON.stringify({markers: waypoints, selected: selectedWaypoint}));
+    if (history.length > 100) history.shift();
+  }
+  function refresh() {
+    waypointByIndex.clear();
+    for (const marker of waypoints) waypointByIndex.set(marker.index, marker);
+    waypointSelected();
+    waypointChanged();
+    if (!canvas.hidden) draw();
+  }
+  function safe(action) {
+    try { action(); } catch (error) { status(error.message); }
+  }
+  function add(position) {
+    if (waypoints.length >= 300) fail("KTX supports at most 300 markers.");
+    const zone = waypointByIndex.get(selectedWaypoint)?.zone || 0;
+    snapshot();
+    const marker = {index: waypoints.length + 1, position, classname: "marker", custom: true,
+      zone, goal: 0, flags: "", paths: [], position_estimated: false};
+    waypoints.push(marker);
+    selectedWaypoint = marker.index;
+    refresh();
+    status("Marker added. Check its zone and connect it with paths; placement is not collision-tested.");
+  }
+  waypointSelected = () => {
+    const marker = waypointByIndex.get(selectedWaypoint);
+    if (!marker) return;
+    el("select-index").value = marker.index;
+    [el("x").value, el("y").value, el("z").value] = marker.position.map(String);
+    el("zone").value = marker.zone;
+    el("goal").value = marker.goal;
+    el("flags").value = marker.flags;
+    detail.textContent = waypointDetail(marker);
+  };
+  el("select").addEventListener("click", () => safe(() => {
+    selectedWaypoint = integer("select-index", 1, waypoints.length);
+    refresh();
+    status(`Selected marker ${selectedWaypoint}.`);
+  }));
+  el("add").addEventListener("click", () => safe(() => add(["x", "y", "z"].map(coordinate))));
+  el("pick").addEventListener("click", () => {
+    placing = !placing;
+    waypointPlacementActive = placing;
+    status(placing ? "Click a visible 3D floor to add a marker 24 units above it; click again to cancel." :
+      "Floor placement cancelled.");
+  });
+  waypointPlacement = (point) => {
+    if (!placing) return false;
+    if (point) safe(() => {
+      add([roundCoordinate(point.x), roundCoordinate(point.y), roundCoordinate(point.z + 24)]);
+      placing = false;
+      waypointPlacementActive = false;
+    });
+    else status("No visible floor at that point. Try another location or cancel floor placement.");
+    return true;
+  };
+  el("delete").addEventListener("click", () => safe(() => {
+    const marker = selected();
+    if (!marker.custom) fail("Entity markers cannot be deleted; KTX assigns their numbering.");
+    if (!window.confirm(`Delete marker ${marker.index} and all paths to it? Later custom markers are renumbered.`)) return;
+    snapshot();
+    const index = marker.index;
+    waypoints.splice(waypoints.indexOf(marker), 1);
+    for (const other of waypoints) {
+      other.paths = other.paths.filter(path => path.to !== index);
+      for (const path of other.paths) if (path.to > index) path.to--;
+      if (other.index > index) other.index--;
+    }
+    selectedWaypoint = null;
+    detail.textContent = "Marker deleted.";
+    refresh();
+    status("Marker deleted; incoming paths removed and later custom markers renumbered.");
+  }));
+  el("undo").addEventListener("click", () => safe(() => {
+    if (!history.length) fail("Nothing to undo.");
+    const previous = JSON.parse(history.pop());
+    waypoints.splice(0, waypoints.length, ...previous.markers);
+    selectedWaypoint = previous.selected;
+    refresh();
+    status("Last change undone.");
+  }));
+  el("move").addEventListener("click", () => safe(() => {
+    const marker = selected();
+    if (!marker.custom) fail("Entity marker positions are set by the map and cannot be moved.");
+    const position = ["x", "y", "z"].map(coordinate);
+    snapshot();
+    marker.position = position;
+    refresh();
+    status("Marker moved. Placement and paths are not collision-tested.");
+  }));
+  el("apply").addEventListener("click", () => safe(() => {
+    const marker = selected(), zone = integer("zone", 0, 24), goal = integer("goal", 0, 24);
+    const value = flags("flags", markerFlags);
+    snapshot();
+    Object.assign(marker, {zone, goal, flags: value});
+    refresh();
+    status("Marker settings updated.");
+  }));
+  el("link").addEventListener("click", () => safe(() => {
+    const marker = selected(), destination = integer("destination", 1, waypoints.length);
+    if (destination === marker.index) fail("A marker cannot link to itself.");
+    const value = flags("path-flags", pathFlags);
+    let path = marker.paths.find(p => p.to === destination);
+    if (!path && marker.paths.length >= 8) fail("A marker can have at most 8 outgoing paths.");
+    snapshot();
+    if (!path) {
+      const slot = Array.from({length: 8}, (_, i) => i).find(i => !marker.paths.some(p => p.slot === i));
+      path = {slot, to: destination, flags: value};
+      marker.paths.push(path);
+      marker.paths.sort((a, b) => a.slot-b.slot);
+    } else {
+      path.flags = value;
+      if (path.angle_hint !== undefined && Boolean(path.angle_hint) !== value.includes("a")) {
+        delete path.angle_hint;
+      }
+      if (!value.includes("r")) delete path.rocket_jump;
+    }
+    refresh();
+    status("Path updated. Its direction is selected marker → destination; it is not movement-tested.");
+  }));
+  el("unlink").addEventListener("click", () => safe(() => {
+    const marker = selected(), destination = integer("destination", 1, waypoints.length);
+    if (!marker.paths.some(p => p.to === destination)) fail("No path to that destination.");
+    snapshot();
+    marker.paths = marker.paths.filter(p => p.to !== destination);
+    refresh();
+    status("Path removed.");
+  }));
+  function errors() {
+    const problems = [];
+    if (waypointData.ignored_commands.length)
+      problems.push(`Export blocked: unsupported commands or path metadata: ${waypointData.ignored_commands.join(", ")}.`);
+    if (waypoints.length > 300) problems.push("More than 300 markers.");
+    const sizes = new Map();
+    for (const marker of waypoints) {
+      if (marker.zone) sizes.set(marker.zone, (sizes.get(marker.zone) || 0) + 1);
+      if (marker.zone < 0 || marker.zone > 24 || marker.goal < 0 || marker.goal > 24)
+        problems.push(`Marker ${marker.index}: zone or goal outside KTX limits.`);
+      if (marker.paths.length > 8) problems.push(`Marker ${marker.index}: more than 8 paths.`);
+      if (marker.paths.length && !marker.zone) problems.push(`Marker ${marker.index}: paths but no zone.`);
+      for (const path of marker.paths) {
+        const target = waypointByIndex.get(path.to);
+        if (!target || !target.zone) problems.push(`Marker ${marker.index}: path to missing or unzoned marker ${path.to}.`);
+      }
+    }
+    for (const [zone, count] of sizes) if (count > 32) problems.push(`Zone ${zone} has ${count} markers (maximum 32).`);
+    return problems;
+  }
+  function exportText() {
+    const problems = errors();
+    if (problems.length) fail(problems.join("\n"));
+    const lines = ["// Edited by qw-waypoint-gen"];
+    if (waypointData.death_height !== null && waypointData.death_height !== undefined)
+      lines.push(`SetMapDeathHeight ${waypointData.death_height}`);
+    for (const marker of waypoints) if (marker.custom) lines.push(`CreateMarker ${marker.position.join(" ")}`);
+    for (const marker of waypoints) {
+      if (marker.zone) lines.push(`SetZone ${marker.index} ${marker.zone}`);
+      if (marker.goal) lines.push(`SetGoal ${marker.index} ${marker.goal}`);
+      if (marker.view_offset !== undefined) lines.push(`SetMarkerViewOfs ${marker.index} ${marker.view_offset}`);
+      if (marker.flags) lines.push(`SetMarkerFlag ${marker.index} ${marker.flags}`);
+      for (const path of marker.paths) {
+        lines.push(`SetMarkerPath ${marker.index} ${path.slot} ${path.to}`);
+        if (path.angle_hint !== undefined) lines.push(`SetMarkerPathAngleHint ${marker.index} ${path.slot} ${path.angle_hint}`);
+        if (path.flags || path.angle_hint !== undefined)
+          lines.push(`SetMarkerPathFlags ${marker.index} ${path.slot} ${path.flags || "(none)"}`);
+        if (path.rocket_jump) lines.push(`SetRocketJumpPathFields ${marker.index} ${path.slot} ${path.rocket_jump.join(" ")}`);
+      }
+    }
+    return lines.join("\n") + "\n";
+  }
+  function warnings() {
+    const deadEnds = [];
+    for (const marker of waypoints) for (const path of marker.paths) {
+      const target = waypointByIndex.get(path.to);
+      if (target && !target.paths.length) deadEnds.push(`${marker.index} → ${path.to}`);
+    }
+    return deadEnds.length ? `Paths to markers without exits: ${deadEnds.join(", ")}.` : "";
+  }
+  el("validate").addEventListener("click", () => {
+    const problems = errors(), warning = warnings();
+    status([...(problems.length ? problems : ["No structural limit violations found."]), warning,
+      "Collision, route reachability and bot movement have not been tested."].filter(Boolean).join("\n"));
+  });
+  el("export").addEventListener("click", () => safe(() => {
+    const text = exportText();
+    const warning = warnings();
+    if (warning && !window.confirm(`${warning}\nExport anyway?`)) return;
+    const blob = new Blob([text], {type: "text/plain;charset=utf-8"});
+    const url = URL.createObjectURL(blob), link = document.createElement("a");
+    link.href = url;
+    link.download = waypointData.file.replace(/\.bot$/i, "") + ".edited.bot";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status("Exported. Paths and marker positions have not been collision-tested; test the route in game.");
+  }));
+  if (waypointData.ignored_commands.length)
+    status("Export is disabled: unsupported commands or empty-path metadata would be lost.");
+})();
