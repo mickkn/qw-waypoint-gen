@@ -16,7 +16,7 @@ import pytest
 
 from qw_waypoint_gen.exporters.frogbot_qc import render_frogbot_qc
 from qw_waypoint_gen.exporters.ktx_bot import render_ktx_bot
-from qw_waypoint_gen.generator import generate_waypoints
+from qw_waypoint_gen.generator import GenerationSettings, generate_waypoints
 from qw_waypoint_gen.nav.connectivity import find_trap_links, largest_region
 from qw_waypoint_gen.nav.markers import static_solid_models
 from qw_waypoint_gen.parsers.bsp_parser import QuakeBsp
@@ -120,10 +120,11 @@ def test_no_path_leads_into_a_dead_end(map_name: str) -> None:
     assert not validate(result.markers)
 
 
-def test_q1q3monsoon_mega_is_connected_via_ledge() -> None:
+@pytest.mark.parametrize("center_markers", [False, True])
+def test_q1q3monsoon_mega_is_connected_via_ledge(center_markers: bool) -> None:
     if not _map_available("q1q3monsoon"):
         pytest.skip("q1q3monsoon.bsp not available")
-    result = generate_waypoints(_MAPS_DIR / "q1q3monsoon.bsp")
+    result = generate_waypoints(_MAPS_DIR / "q1q3monsoon.bsp", GenerationSettings(center_markers=center_markers))
     mega = next(
         m for m in result.markers
         if m.classname == "item_health" and m.entity is not None and m.entity.properties.get("spawnflags") == "2"

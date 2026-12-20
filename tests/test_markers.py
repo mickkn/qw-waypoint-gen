@@ -9,11 +9,22 @@
 
 from __future__ import annotations
 
+import math
+
+import pytest
+
 from qw_waypoint_gen.geom.vector import vec3
 from qw_waypoint_gen.models import Entity, Surface
 from qw_waypoint_gen.nav.goals import assign_goals
-from qw_waypoint_gen.nav.markers import Marker, _ledge_samples, build_entity_markers, is_deathmatch_entity
+from qw_waypoint_gen.nav.markers import (
+    Marker,
+    _center_candidates,
+    _ledge_samples,
+    build_entity_markers,
+    is_deathmatch_entity,
+)
 from qw_waypoint_gen.nav.zones import MAX_MARKERS_PER_ZONE, assign_zones
+from qw_waypoint_gen.sim.movement import GroundInfo, MoveResult
 
 
 class _FakeBsp:
@@ -91,6 +102,50 @@ def test_ledge_samples_probe_both_sides_of_narrow_faces() -> None:
         (64.0, -12.0, 25.0), (64.0, 20.0, 25.0),
         (192.0, -12.0, 25.0), (192.0, 20.0, 25.0),
     }
+
+
+class _CorridorSim:
+    def __init__(self, lo: float = -16, hi: float = 48, blocked: bool = False) -> None:
+        self.lo, self.hi, self.blocked = lo, hi, blocked
+
+    def snap_to_ground(self, position, max_drop: float = 2.0):
+        if not self.lo <= position.x <= self.hi:
+            return None
+        return GroundInfo(vec3(position.x, position.y, 24), False, 0)
+
+    def has_clear_line(self, start, end) -> bool:
+        return True
+
+    def classify_move(self, start, end) -> MoveResult:
+        return MoveResult.BLOCKED if self.blocked else MoveResult.WALK
+
+
+def test_center_candidates_centers_walkable_corridor_and_respects_spacing() -> None:
+    original = [GroundInfo(vec3(-8, 0, 24), False, 0)]
+    centered = _center_candidates(original, [], _CorridorSim(), 1)
+    assert centered[0].origin == vec3(16, 0, 24)
+    assert _center_candidates(original, [vec3(70, 0, 24)], _CorridorSim(), 1) == original
+    assert _center_candidates(original, [], _CorridorSim(blocked=True), 1) == original
+
+
+def test_center_candidates_leaves_open_space_and_centered_corridor_unchanged() -> None:
+    original = [GroundInfo(vec3(16, 0, 24), False, 0)]
+    assert _center_candidates(original, [], _CorridorSim(), 1) == original
+    assert _center_candidates(original, [], _CorridorSim(lo=-1000, hi=1000), 1) == original
+
+
+def test_center_candidates_handles_diagonal_corridors() -> None:
+    class DiagonalCorridor(_CorridorSim):
+        def snap_to_ground(self, position, max_drop: float = 2.0):
+            across = (position.x + position.y) / math.sqrt(2)
+            if not self.lo <= across <= self.hi:
+                return None
+            return GroundInfo(vec3(position.x, position.y, 24), False, 0)
+
+    original = [GroundInfo(vec3(-8 / math.sqrt(2), -8 / math.sqrt(2), 24), False, 0)]
+    centered = _center_candidates(original, [], DiagonalCorridor(), 1)
+    across = (centered[0].origin.x + centered[0].origin.y) / math.sqrt(2)
+    assert across == pytest.approx(16)
 
 
 def _chain_markers(count: int) -> list[Marker]:

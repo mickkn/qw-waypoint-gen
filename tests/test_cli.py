@@ -75,6 +75,22 @@ def test_batch_empty_directory(tmp_path: Path) -> None:
     assert json.loads(result.stdout) == {}
 
 
+def test_batch_forwards_centering_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "map.bsp").touch()
+    received = []
+
+    def generate_one(bsp_file, target, settings, fmt):
+        received.append(settings.center_markers)
+        return {"problems": [], "markers_total": 0}
+
+    monkeypatch.setattr(cli, "_batch_generate_one", generate_one)
+    result = CliRunner().invoke(
+        app, ["batch", str(tmp_path), "--out-dir", str(tmp_path / "out"), "--workers", "1", "--center-markers"],
+    )
+    assert result.exit_code == 0, result.output
+    assert received == [True]
+
+
 def test_batch_rejects_negative_workers(tmp_path: Path) -> None:
     result = CliRunner().invoke(
         app, ["batch", str(tmp_path), "--out-dir", str(tmp_path / "out"), "--workers", "-1"],

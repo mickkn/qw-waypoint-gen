@@ -89,10 +89,35 @@ Options:
 | `--rocket-jumps`  | off     | Experimental, `ktx` only: add rocket jumps to unreachable items, plus shortcuts to valuable ones |
 | `--heatmap`       | none    | Generate only: experimental demo-guided custom marker placement from an `analyze-demo` JSON report |
 | `--demo-rocket-jumps` | none | Generate only, KTX: simulate likely rocket-jump routes from an `analyze-demo` JSON report |
+| `--center-markers` | off | Experimental: center custom markers in constrained walkable space |
 | `--workers`       | 0       | Batch only: process count; 0 = automatic, 1 = sequential                                         |
 
 `generate` prints a JSON summary (marker/path/zone/goal counts, unreachable items,
 constraint violations) and exits nonzero if any hard engine limit is violated.
+
+### Experimental marker centering
+
+Use `--center-markers` with `generate` or `batch` to try moving custom markers
+toward the center of constrained walkable space, such as narrow corridors and
+ledges. For example:
+
+```powershell
+qw-wpgen generate maps\q1q3monsoon.bsp --center-markers --out q1q3monsoon.centered.bot
+```
+
+The option probes the player collision hull and nearby floor rather than
+centering on render faces. It only moves markers a short distance when the
+local clearance improves and both directions are walkable. Entity markers
+and airborne jump-pad markers are unchanged. The generator rebuilds the path
+graph and retries fewer moves or reverts them if baseline marker reachability
+would be lost; this can make generation slower. The `generate` JSON summary includes
+`centered_markers` and `centering_fallback` (whether any centering moves were
+reverted to preserve reachability).
+
+This is a local, sampled heuristic, not a guarantee of ideal placement or
+safer bot behavior. Narrow ledges may require an off-center player origin to
+fit next to a wall. Inspect the result in the waypoint viewer and test it in
+game before installing it.
 
 ## Using the output on KTX
 

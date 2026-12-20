@@ -126,6 +126,9 @@ _ENTITY_CLEARANCE = 64.0
 _LEDGE_MAX_WIDTH = 24.0
 _LEDGE_MIN_LENGTH = 128.0
 _LEDGE_PROBE_OFFSET = 16.0
+_CENTER_PROBE_STEP = 8.0
+_CENTER_PROBE_LIMIT = 64.0
+_CENTER_MAX_SHIFT = 32.0
 # Spacing growth per retry when custom markers exceed the marker budget. The
 # attempt cap keeps the widest spacing (~231 units) well inside the default
 # 400-unit link distance so the sparser markers still connect.
@@ -161,6 +164,7 @@ class Marker:
         airborne: True for markers in mid-air, which only flying bots reach.
         on_jump_pad: True for the markers on and above a jump pad.
         heatmap_adjusted: Whether this custom marker was moved using demo data.
+        centered: Whether this custom marker was moved towards local walkable-space center.
     """
 
     index: int
@@ -180,6 +184,7 @@ class Marker:
     airborne: bool = False
     on_jump_pad: bool = False
     heatmap_adjusted: bool = False
+    centered: bool = False
 
 
 def is_deathmatch_entity(entity: Entity) -> bool:
@@ -350,6 +355,7 @@ def build_custom_markers(
     grid: float = 128.0,
     max_total: int = MAX_TOTAL_MARKERS,
     heatmap: list[HeatmapPoint] | None = None,
+    center_markers: bool = False,
 ) -> list[Marker]:
     """Generate custom floor markers from world floor faces.
 
@@ -366,6 +372,7 @@ def build_custom_markers(
         grid: Sampling grid spacing in map units.
         max_total: Hard cap on total marker count (engine queue limit).
         heatmap: Optional observed player positions to guide local placement.
+        center_markers: Experimentally center candidates in constrained walkable space.
 
     Returns:
         list[Marker]: Custom markers numbered after the entity markers.
@@ -394,6 +401,10 @@ def build_custom_markers(
     original = list(placed)
     if heatmap:
         placed = _nudge_towards_heatmap(placed, entity_positions, sim, heatmap, scale)
+    heatmap_adjusted = [ground is not original[i] for i, ground in enumerate(placed)]
+    before_centering = list(placed)
+    if center_markers:
+        placed = _center_candidates(placed, entity_positions, sim, scale)
 
     first_index = len(entity_markers) + 1
     return [
@@ -405,10 +416,59 @@ def build_custom_markers(
             is_custom=True,
             in_liquid=ground.in_liquid,
             contents=ground.contents,
-            heatmap_adjusted=ground is not original[offset],
+            heatmap_adjusted=heatmap_adjusted[offset],
+            centered=ground is not before_centering[offset],
         )
         for offset, ground in enumerate(placed)
     ]
+
+
+def _center_candidates(
+    placed: list[GroundInfo], entity_positions: list[Vec3], sim: MovementSimulator, scale: float,
+) -> list[GroundInfo]:
+    """Center constrained candidates using the player hull, not render-face boundaries."""
+    updated = list(placed)
+    diagonal = math.sqrt(0.5)
+    axes = ((1.0, 0.0), (0.0, 1.0), (diagonal, diagonal), (diagonal, -diagonal))
+
+    def probe(origin: Vec3, dx: float, dy: float) -> float:
+        distance = _CENTER_PROBE_STEP
+        while distance <= _CENTER_PROBE_LIMIT:
+            ground = sim.snap_to_ground(vec3(origin.x + dx * distance, origin.y + dy * distance, origin.z + 1),
+                                        max_drop=2.0)
+            if (ground is None or ground.in_liquid or ground.contents in (CONTENTS_SLIME, CONTENTS_LAVA)
+                    or abs(ground.origin.z - origin.z) > 1.0 or not sim.has_clear_line(origin, ground.origin)):
+                break
+            distance += _CENTER_PROBE_STEP
+        return distance - _CENTER_PROBE_STEP
+
+    for i, ground in enumerate(placed):
+        if ground.in_liquid:
+            continue
+        spans = [(probe(ground.origin, -dx, -dy), probe(ground.origin, dx, dy), dx, dy) for dx, dy in axes]
+        bounded = [span for span in spans if span[0] < _CENTER_PROBE_LIMIT and span[1] < _CENTER_PROBE_LIMIT]
+        if not bounded:
+            continue
+        left, right, dx, dy = min(bounded, key=lambda span: span[0] + span[1])
+        shift = max(-_CENTER_MAX_SHIFT, min(_CENTER_MAX_SHIFT, (right - left) / 2))
+        if abs(shift) < _CENTER_PROBE_STEP:
+            continue
+        origin = ground.origin
+        candidate = sim.snap_to_ground(vec3(origin.x + dx * shift, origin.y + dy * shift, origin.z + 1),
+                                       max_drop=2.0)
+        if (candidate is None or candidate.in_liquid or candidate.contents in (CONTENTS_SLIME, CONTENTS_LAVA)
+                or abs(candidate.origin.z - origin.z) > 1.0
+                or not _preserves_spacing(origin, candidate.origin, updated, i, entity_positions, scale)
+                or not sim.has_clear_line(origin, candidate.origin)
+                or sim.classify_move(origin, candidate.origin) != MoveResult.WALK
+                or sim.classify_move(candidate.origin, origin) != MoveResult.WALK):
+            continue
+        after = [(probe(candidate.origin, -ax, -ay), probe(candidate.origin, ax, ay)) for ax, ay in axes]
+        if (min(min(pair) for pair in after) < min(min(span[0], span[1]) for span in spans)
+                or min(after[axes.index((dx, dy))]) <= min(left, right)):
+            continue
+        updated[i] = candidate
+    return updated
 
 
 def _nudge_towards_heatmap(

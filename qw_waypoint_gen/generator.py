@@ -50,6 +50,7 @@ class GenerationSettings:
             and shortcuts that save long walks to valuable items.
         heatmap: Optional occupancy report used for local marker placement.
         demo_rocket_jumps: Optional demo report whose inferred jumps are simulated.
+        center_markers: Experimentally center custom markers in constrained walkable space.
     """
 
     grid: float = 128.0
@@ -59,6 +60,7 @@ class GenerationSettings:
     rocket_jumps: bool = False
     heatmap: Path | None = None
     demo_rocket_jumps: Path | None = None
+    center_markers: bool = False
 
 
 @dataclass
@@ -72,6 +74,7 @@ class GenerationResult:
         goal_count: Number of goal slots used.
         heatmap_fallback: True if guided placement reduced graph reachability.
         demo_rocket_jumps_added: Number of simulated demo-inferred paths added.
+        centering_fallback: True if centering was reverted after losing reachability.
     """
 
     map_name: str
@@ -80,6 +83,7 @@ class GenerationResult:
     goal_count: int
     heatmap_fallback: bool = False
     demo_rocket_jumps_added: int = 0
+    centering_fallback: bool = False
 
 
 def _reachability(markers: list[Marker], original_indices: dict[int, int]) -> dict[int, set[int]]:
@@ -139,7 +143,8 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     pads = build_jump_pads(bsp, entity_markers, sim)
     fixed_markers = entity_markers + [marker for pad in pads for marker in (pad.ground, pad.air)]
     custom_markers = build_custom_markers(
-        bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers, heatmap=heatmap
+        bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers, heatmap=heatmap,
+        center_markers=settings.center_markers,
     )
     lifts = build_lifts(bsp, entity_markers)
     candidates = fixed_markers + custom_markers
@@ -148,7 +153,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     baseline_indices: dict[int, int] = {}
     guided_seed = None
     baseline_custom: list[Marker] = []
-    if heatmap and any(marker.heatmap_adjusted for marker in custom_markers):
+    if any(marker.heatmap_adjusted or marker.centered for marker in custom_markers):
         baseline_custom = build_custom_markers(
             bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers
         )
@@ -168,27 +173,30 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         flight=flight,
     )
     heatmap_fallback = False
+    centering_fallback = False
     if baseline is not None:
         before = _reachability(baseline, baseline_indices)
         after = _reachability(markers, original_indices)
         if not _preserves_reachability(before, after):
             markers = baseline
-            heatmap_fallback = True
+            heatmap_fallback = any(marker.heatmap_adjusted for marker in custom_markers)
+            centering_fallback = any(marker.centered for marker in custom_markers)
             assert guided_seed is not None
-            changed = [marker.index for marker in guided_seed[1] if marker.heatmap_adjusted]
+            changed = [marker.index for marker in guided_seed[1] if marker.heatmap_adjusted or marker.centered]
             unchanged = {marker.index: marker for marker in baseline_custom}
             count = len(changed) // 2
             while count:
                 retry_fixed, retry_custom, retry_lifts, retry_pads = deepcopy(guided_seed)
                 selected = set(changed[:count])
                 for marker in retry_custom:
-                    if marker.heatmap_adjusted and marker.index not in selected:
+                    if (marker.heatmap_adjusted or marker.centered) and marker.index not in selected:
                         previous = unchanged[marker.index]
                         marker.info_pos = previous.info_pos
                         marker.nav_pos = previous.nav_pos
                         marker.in_liquid = previous.in_liquid
                         marker.contents = previous.contents
                         marker.heatmap_adjusted = False
+                        marker.centered = False
                 retry = retry_fixed + retry_custom
                 retry_indices = {id(marker): marker.index for marker in retry}
                 trial = build_paths(
@@ -198,6 +206,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
                 if _preserves_reachability(before, _reachability(trial, retry_indices)):
                     markers = trial
                     heatmap_fallback = False
+                    centering_fallback = any(marker.centered and marker.index not in selected for marker in guided_seed[1])
                     break
                 count //= 2
     demo_added = 0
@@ -216,4 +225,5 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         goal_count=goal_count,
         heatmap_fallback=heatmap_fallback,
         demo_rocket_jumps_added=demo_added,
+        centering_fallback=centering_fallback,
     )

@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Waypoint viewer**: `qw-wpgen visualize-bot` displays KTX `.bot` markers and
+  directed paths on a matching BSP in a self-contained, offline 3D view, with a
+  top-down fallback, marker details, path and height filters, and selection.
+- **Waypoint editor**: add, move and delete custom markers; edit marker settings
+  and directed paths; undo changes; check route structure; and export a separate
+  `.edited.bot` file. The collapsible sidebar includes editing guidance, a path
+  flag guide and Shift-click destination selection. Edited positions and paths
+  are not collision- or bot-movement-tested.
+- **Demo analysis**: `qw-wpgen analyze-demo` uses the external `qw-analyze`
+  executable to create offline occupancy heatmaps and JSON reports from MVD
+  recordings. The viewer shows player routes, direction and elevation, inferred
+  rocket jumps and available self-damage data, with optional waypoint overlays.
+- **Experimental demo-guided generation**: `generate --heatmap` adjusts custom
+  marker candidates using recorded occupancy, with movement checks and
+  reachability safeguards. `generate --demo-rocket-jumps` tests inferred
+  rocket jumps using KTX movement simulation before adding paths.
+- **Experimental marker centering**: `--center-markers` for `generate` and
+  `batch` moves eligible custom markers toward the center of constrained
+  walkable space, with collision, movement and graph-reachability checks.
+
+### Changed
+
+- Sample long, narrow ledges where the player hull can overhang the edge,
+  improving waypoint coverage for locations such as the mega health on
+  `q1q3monsoon`.
+- Package the offline viewer's JavaScript and license assets with the Python
+  distribution.
+
 ## [1.0.0] - 2026-12-18
 
 First release: generates KTX 1.47 bot route files (`<map>.bot`) from compiled Quake
@@ -50,4 +82,5 @@ BSP29 maps.
   `--overwrite` is given. Both print a JSON summary, and `generate` exits nonzero when an
   engine limit is violated.
 
+[Unreleased]: https://github.com/mickkn/qw-waypoint-gen/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/mickkn/qw-waypoint-gen/releases/tag/v1.0.0

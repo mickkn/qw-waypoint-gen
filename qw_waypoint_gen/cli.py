@@ -78,11 +78,13 @@ _ROCKET_JUMPS_HELP = (
     "Experimental, KTX only: add rocket jumps to items that cannot be reached on foot, "
     "and shortcuts that save long walks to valuable items."
 )
+_CENTER_MARKERS_HELP = "Experimental: center custom markers in constrained walkable space."
 
 
 def _settings(
     grid: float, link_distance: float, max_fall: float, fmt: OutputFormat, rocket_jumps: bool,
     heatmap: Path | None = None, demo_rocket_jumps: Path | None = None,
+    center_markers: bool = False,
 ) -> GenerationSettings:
     """Build generation settings for the target format."""
     if rocket_jumps and OutputFormat.KTX != fmt:
@@ -97,6 +99,7 @@ def _settings(
         rocket_jumps=rocket_jumps,
         heatmap=heatmap,
         demo_rocket_jumps=demo_rocket_jumps,
+        center_markers=center_markers,
     )
 
 
@@ -113,6 +116,9 @@ def _generate_one(
         summary["heatmap_fallback"] = result.heatmap_fallback
     if settings.demo_rocket_jumps is not None:
         summary["demo_rocket_jumps_added"] = result.demo_rocket_jumps_added
+    if settings.center_markers:
+        summary["centered_markers"] = sum(marker.centered for marker in result.markers)
+        summary["centering_fallback"] = result.centering_fallback
     summary["output"] = str(target)
     return summary
 
@@ -154,6 +160,7 @@ def generate(
         None, "--demo-rocket-jumps", exists=True, readable=True, dir_okay=False,
         help="Experimental KTX only: simulate likely rocket-jump routes from an analyze-demo JSON report.",
     ),
+    center_markers: bool = typer.Option(False, "--center-markers", help=_CENTER_MARKERS_HELP),
 ) -> None:
     """Generate a KTX <map>.bot (default) or Frogbot map_<map>.qc file from a compiled BSP."""
     target = out if out is not None else Path(default_output_name(bsp_file.stem.lower(), fmt))
@@ -162,7 +169,8 @@ def generate(
     if demo_rocket_jumps is not None and target.resolve() == demo_rocket_jumps.resolve():
         raise typer.BadParameter("Output must not overwrite the demo report", param_hint="--out")
     try:
-        settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps, heatmap, demo_rocket_jumps)
+        settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps, heatmap, demo_rocket_jumps,
+                             center_markers)
         summary = _generate_one(bsp_file, out, settings, fmt)
     except HeatmapError as exc:
         typer.echo(f"Heatmap error: {exc}", err=True)
@@ -247,6 +255,7 @@ def batch(
     link_distance: float = typer.Option(400.0, help="Maximum path link distance."),
     max_fall: float = typer.Option(SAFE_FALL_HEIGHT, help="Maximum fall height allowed on paths."),
     rocket_jumps: bool = typer.Option(False, "--rocket-jumps", help=_ROCKET_JUMPS_HELP),
+    center_markers: bool = typer.Option(False, "--center-markers", help=_CENTER_MARKERS_HELP),
     workers: int = typer.Option(0, min=0, help="Worker processes; 0 uses CPU count minus one, 1 runs sequentially."),
 ) -> None:
     """Generate waypoint files for every .bsp in a directory.
@@ -254,7 +263,7 @@ def batch(
     Existing files (e.g. hand-made .bot files shipped with KTX) are kept unless
     --overwrite is given.
     """
-    settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps)
+    settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps, center_markers=center_markers)
     report: dict[str, object] = {}
     jobs: list[tuple[Path, Path]] = []
     for bsp_file in sorted(maps_dir.glob("*.bsp")):

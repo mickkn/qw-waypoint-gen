@@ -156,3 +156,51 @@ def test_generation_retries_or_reverts_when_reachability_is_lost(
     assert len(result.markers) == 3
     assert sum(marker.heatmap_adjusted for marker in result.markers) == expected_adjusted
     assert result.heatmap_fallback is fallback
+
+
+@pytest.mark.parametrize(("max_centered", "expected_centered", "fallback"), [(1, 1, True), (0, 0, True)])
+def test_centering_retries_or_reverts_when_reachability_is_lost(
+    tmp_path: Path, collision_bsp: bytes, monkeypatch: pytest.MonkeyPatch,
+    max_centered: int, expected_centered: int, fallback: bool,
+) -> None:
+    bsp = tmp_path / "testmap.bsp"
+    bsp.write_bytes(collision_bsp)
+    monkeypatch.setattr(
+        generator, "build_entity_markers",
+        lambda *_: [Marker(index=1, classname="info_player_deathmatch", info_pos=vec3(0, 0, 24))],
+    )
+    monkeypatch.setattr(generator, "build_jump_pads", lambda *_: [])
+    monkeypatch.setattr(generator, "build_lifts", lambda *_: [])
+
+    def custom(*args: Any, **kwargs: Any) -> list[Marker]:
+        centered = bool(kwargs.get("center_markers"))
+        return [
+            Marker(index=index, classname="marker", info_pos=vec3(index * 100 + int(centered), 0, 24),
+                   is_custom=True, centered=centered)
+            for index in (2, 3)
+        ]
+
+    def paths(markers: list[Marker], *args: Any, **kwargs: Any) -> list[Marker]:
+        if sum(marker.centered for marker in markers) > max_centered:
+            markers = markers[:2]
+        for marker in markers:
+            marker.paths = [other.index for other in markers if other is not marker]
+        return markers
+
+    monkeypatch.setattr(generator, "build_custom_markers", custom)
+    monkeypatch.setattr(generator, "build_paths", paths)
+    monkeypatch.setattr(generator, "assign_zones", lambda _: 1)
+    monkeypatch.setattr(generator, "assign_goals", lambda _: 0)
+    result = generator.generate_waypoints(bsp, generator.GenerationSettings(center_markers=True))
+    assert len(result.markers) == 3
+    assert sum(marker.centered for marker in result.markers) == expected_centered
+    assert result.centering_fallback is fallback
+
+
+def test_cli_accepts_centering_and_reports_effect(tmp_path: Path, collision_bsp: bytes) -> None:
+    bsp = tmp_path / "testmap.bsp"
+    bsp.write_bytes(collision_bsp)
+    result = CliRunner().invoke(app, ["generate", str(bsp), "--center-markers", "--out", str(tmp_path / "test.bot")])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["centered_markers"] == 0
+    assert json.loads(result.stdout)["centering_fallback"] is False
