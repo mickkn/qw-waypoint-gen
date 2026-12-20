@@ -100,6 +100,15 @@
     refresh();
     status(`Selected marker ${selectedWaypoint}.`);
   }));
+  el("new").addEventListener("click", () => {
+    selectedWaypoint = null;
+    el("select-index").value = "";
+    waypointSelected();
+    waypointChanged();
+    if (!canvas.hidden) draw();
+    detail.textContent = "No marker selected.";
+    status("Enter coordinates, then choose Add marker at coordinates.");
+  });
   el("add").addEventListener("click", () => safe(() => add(["x", "y", "z"].map(coordinate))));
   el("pick").addEventListener("click", () => {
     placing = !placing;
@@ -146,15 +155,22 @@
     refresh();
     status("Last change undone.");
   }));
-  el("move").addEventListener("click", () => safe(() => {
-    const marker = selected();
-    if (!marker.custom) fail("Entity marker positions are set by the map and cannot be moved.");
-    const position = ["x", "y", "z"].map(coordinate);
-    snapshot();
-    marker.position = position;
-    refresh();
-    status("Marker moved. Placement and paths are not collision-tested.");
-  }));
+  ["x", "y", "z"].forEach((axis, index) => {
+    el(axis).addEventListener("change", () => safe(() => {
+      const marker = waypointByIndex.get(selectedWaypoint);
+      if (!marker) return;
+      if (!marker.custom) fail("Entity markers cannot be moved; coordinates can be used to add a marker.");
+      const value = coordinate(axis);
+      el(axis).value = String(value);
+      if (value === marker.position[index]) return;
+      snapshot();
+      marker.position[index] = value;
+      detail.textContent = waypointDetail(marker);
+      waypointChanged();
+      if (!canvas.hidden) draw();
+      status("Marker moved. Placement and paths are not collision-tested.");
+    }));
+  });
   el("apply").addEventListener("click", () => safe(() => {
     const marker = selected(), zone = integer("zone", 0, 24), goal = integer("goal", 0, 24);
     const value = flags("flags", markerFlags);

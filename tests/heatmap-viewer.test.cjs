@@ -290,8 +290,57 @@ test("floor placement and numeric selection work without changing entity markers
   assert.equal(view.waypointPoints().count, 2);
   view.element("editor-select-index").value = "1";
   view.element("editor-select").emit("click");
-  view.element("editor-move").emit("click");
+  view.element("editor-x").value = "55";
+  view.element("editor-x").emit("change");
   assert.match(view.element("editor-status").textContent, /cannot be moved/);
+  assert.equal(view.evaluate("waypoints[0].position[0]"), 0);
+});
+
+test("committed coordinate edits move custom markers and can be undone", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [10, 20, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const view = openViewer(data);
+  view.evaluate("selectedWaypoint = 1; waypointSelected()");
+  view.element("editor-zone").value = "3";
+  view.element("editor-x").value = "-15.5";
+  view.element("editor-x").emit("change");
+  assert.deepEqual([...view.evaluate("waypoints[0].position")], [-16, 20, 24]);
+  assert.equal(view.element("editor-x").value, "-16");
+  assert.equal(view.element("editor-zone").value, "3");
+  assert.match(view.element("editor-status").textContent, /Marker moved/);
+  const matrix = view.evaluate("new THREE.Matrix4()");
+  view.waypointPoints().getMatrixAt(0, matrix);
+  assert.equal(matrix.elements[12], -16);
+  view.element("editor-y").value = "";
+  view.element("editor-y").emit("change");
+  assert.match(view.element("editor-status").textContent, /finite number/);
+  assert.equal(view.evaluate("waypoints[0].position[1]"), 20);
+  view.element("editor-undo").emit("click");
+  assert.deepEqual([...view.evaluate("waypoints[0].position")], [10, 20, 24]);
+  view.element("editor-x").emit("change");
+  view.element("editor-undo").emit("click");
+  assert.match(view.element("editor-status").textContent, /Nothing to undo/);
+});
+
+test("new marker coordinates do not move the previously selected marker", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [10, 20, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const view = openViewer(data);
+  view.evaluate("selectedWaypoint = 1; waypointSelected()");
+  view.element("editor-new").emit("click");
+  assert.equal(view.evaluate("selectedWaypoint"), null);
+  view.element("editor-x").value = "100";
+  view.element("editor-x").emit("change");
+  assert.equal(view.evaluate("waypoints[0].position[0]"), 10);
+  view.element("editor-add").emit("click");
+  assert.deepEqual([...view.evaluate("waypoints[1].position")], [100, 20, 24]);
+  assert.equal(view.evaluate("selectedWaypoint"), 2);
 });
 
 test("top-down shift-click chooses destination and preserves existing path flags", () => {

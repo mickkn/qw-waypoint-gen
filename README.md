@@ -134,7 +134,10 @@ Open **Waypoint editor** in the left sidebar of a newly generated visualization.
 The sidebar scrolls independently; select its heading to collapse it. Select a marker
 in either view, then add a custom marker using coordinates or **Place on 3D
 floor**, move or delete a custom marker, edit its zone, goal or marker flags,
-or add/remove a directed path to another marker number. To select a path
+or add/remove a directed path to another marker number. Coordinate edits move a
+selected custom marker when the field is committed. Choose **New marker
+coordinates** before entering a new position without moving the selection.
+To select a path
 destination visually, select the source marker, then **Shift-click** the
 destination in either view, or enter its number manually; choose **Add/update
 path** or **Remove path**. Shift-click loads existing path flags, or clears

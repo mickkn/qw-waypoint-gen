@@ -167,9 +167,11 @@ header > details.demo-only { margin-top: 6px; }
 <p class="editor-intro">Changes stay in this page until exported. Coordinates are player origins. Changes are not collision-tested.</p>
 <section class="editor-section">
 <h2>Actions</h2>
-<p class="editor-intro">Select a marker in either view. Add one by coordinates or place it on a visible 3D floor.
+<p class="editor-intro">Select a marker in either view. To add one by coordinates without moving the selection,
+first choose New marker coordinates; or place it on a visible 3D floor.
 Only custom markers can be moved or deleted; deleting one also removes incoming paths.</p>
 <div class="controls">
+<button id="editor-new" type="button">New marker coordinates</button>
 <button id="editor-add" type="button">Add marker at coordinates</button>
 <button id="editor-pick" type="button">Place on 3D floor</button>
 <button id="editor-delete" type="button">Delete selected</button>
@@ -180,15 +182,14 @@ Only custom markers can be moved or deleted; deleting one also removes incoming 
 </section>
 <section class="editor-section">
 <h2>Selected marker</h2>
-<p class="editor-intro">Click a marker or enter its number. Edit coordinates and use Move selected, or change its
-zone, goal and marker flags and use Apply marker settings.</p>
+<p class="editor-intro">Click a marker or enter its number. A custom marker moves when you finish editing a coordinate.
+Change its zone, goal or marker flags and use Apply marker settings.</p>
 <div class="controls">
 <label>Marker # <input id="editor-select-index" type="number" min="1" step="1"></label>
 <button id="editor-select" type="button">Select marker</button>
 <label>X <input id="editor-x" type="number" step="1"></label>
 <label>Y <input id="editor-y" type="number" step="1"></label>
 <label>Z <input id="editor-z" type="number" step="1"></label>
-<button id="editor-move" type="button">Move selected</button>
 <label>Zone <input id="editor-zone" type="number" min="0" max="24" step="1"></label>
 <label>Goal <input id="editor-goal" type="number" min="0" max="24" step="1"></label>
 <label>Marker flags <input id="editor-flags" type="text" size="7"></label>
