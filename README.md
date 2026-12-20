@@ -25,7 +25,9 @@ It can also still emit Frogbot v2 `map_<name>.qc` files
   (PM_FlyMove-style), ballistic jump arcs (270 up / gravity 800 / run 320), fall-height
   limits, and water volume detection, including climbing out of pools. `func_wall`
   brushes collide like world geometry, and deep slime and lava are never crossed.
-- **Custom markers** sampled from floor faces, hull-validated, spaced, and pruned.
+- **Custom markers** sampled from floor faces, including long narrow ledges where
+  the player hull can overhang the edge; all samples are hull-validated, spaced,
+  and pruned.
 - **Paths**: up to 8 outgoing paths per marker with directional diversity,
   `j` (`JUMP_LEDGE`) flags for committed jumps, and one-way teleporter wiring
   (`trigger_teleport` marker → `info_teleport_destination` marker). Jump pads
@@ -102,6 +104,30 @@ routes in deathmatch (not CTF or race). Once the file is in place, change map an
 To refine a generated route, use KTX's in-game bot editor (`set k_fb_options 2`, editor
 mode) and save over the generated file.
 
+### Visualizing bot waypoints
+
+Render any KTX `.bot` file against its matching BSP, without requiring a demo:
+
+```powershell
+qw-wpgen visualize-bot maps\q1q3monsoon.bsp bots\maps\q1q3monsoon.bot
+```
+
+Open `q1q3monsoon.waypoints.html` locally. Drag to orbit, right-drag to pan,
+scroll to zoom, and click a marker for its number, class, zone, goal, flags,
+and outgoing paths. Cyan markers are custom; yellow markers come from map
+entities. Arrows show path direction, and orange paths have flags. Toggle
+paths or show only those leaving the selected marker; Min Z and Max Z filter
+both views. `--out` chooses another HTML path.
+
+Entity-marker locations are reconstructed from the BSP and snapped to the
+player hull where possible; some are estimates. Explicit view offsets are
+shown in marker details but do not move the displayed point. Map modifications,
+external entity files and runtime KTX changes can alter entity numbering or
+positions, so use the same BSP and entity setup as the server. The viewer
+displays the stored graph, not a guarantee that a bot can traverse it.
+
+![3D waypoint visualization for dm4](imgs/waypoints-visualize.jpg)
+
 ### Demo heatmaps
 
 `analyze-demo` analyzes one or more MVD recordings of the same map and creates a
@@ -169,6 +195,9 @@ Then analyze demos using the matching BSP:
 ```powershell
 qw-wpgen analyze-demo maps\ztndm3.bsp demos\game1.mvd demos\game2.mvd --analyzer .\qw-analyze.exe
 ```
+
+Add `--bot bots\maps\ztndm3.bot` to overlay KTX waypoints and paths on the
+demo heatmap. The overlay is also stored in the JSON report.
 
 Open `ztndm3.heatmap.html` in a browser. `ztndm3.heatmap.json` contains the
 world-aligned 3D cells, their time-weighted mean player-origin positions, sample

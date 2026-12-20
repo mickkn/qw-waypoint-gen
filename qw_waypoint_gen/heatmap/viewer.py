@@ -17,7 +17,9 @@ def render_heatmap(report: dict[str, Any], surfaces: list[dict[str, Any]]) -> st
     license_text = assets.joinpath("THREE-LICENSE.txt").read_text(encoding="utf-8")
     viewer = assets.joinpath("heatmap-3d.js").read_text(encoding="utf-8")
     return (_PAGE.replace("__LICENSE__", license_text).replace("__THREE__", library).replace("__VIEWER__", viewer)
-            .replace("__TITLE__", html.escape(str(report["map"]))).replace("__DATA__", data))
+            .replace("__TITLE__", html.escape(str(report["map"]))).replace("__DATA__", data)
+            .replace("__BODY_CLASS__", "waypoint-only" if report.get("waypoint_only") else "")
+            .replace("__VIEW_TITLE__", "waypoints" if report.get("waypoint_only") else "player occupancy"))
 
 
 _PAGE = """<!doctype html>
@@ -25,7 +27,7 @@ _PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__TITLE__ - demo heatmap</title>
+<title>__TITLE__ - __VIEW_TITLE__</title>
 <style>
 body { margin: 0; background: #141a22; color: #e4e9ef; font: 14px sans-serif; }
 header { padding: 14px 18px; }
@@ -38,37 +40,42 @@ canvas { display: block; width: 100%; height: calc(100vh - 150px); min-height: 3
 canvas[hidden], [hidden] { display: none; }
 button { cursor: pointer; }
 #detail { min-height: 18px; }
+.waypoint-only .demo-only { display: none; }
 </style>
 </head>
-<body>
+<body class="__BODY_CLASS__">
 <header>
-<h1>__TITLE__ - player occupancy</h1>
-<p>Alive-player time, not necessarily journeys. Brighter means more time; airborne positions are included.</p>
+<h1>__TITLE__ - __VIEW_TITLE__</h1>
+<p class="demo-only">Alive-player time, not necessarily journeys. Brighter means more time; airborne positions are included.</p>
 <div class="controls">
 <button id="mode3d" type="button" aria-pressed="true">3D view</button>
 <button id="mode2d" type="button" aria-pressed="false">Top-down view</button>
 <button id="reset3d" type="button">Reset camera</button>
 <label id="geometry-control"><input id="show-geometry" type="checkbox" checked> Map geometry</label>
-<label><input id="show-heat" type="checkbox" checked> Occupancy</label>
-<label><input id="show-routes" type="checkbox" checked> Player routes</label>
-<label><input id="route-arrows" type="checkbox" checked> Direction arrows</label>
-<label>Route colors <select id="route-color"><option value="player">Player</option>
+<label class="demo-only"><input id="show-heat" type="checkbox" checked> Occupancy</label>
+<label class="demo-only"><input id="show-routes" type="checkbox" checked> Player routes</label>
+<label class="demo-only"><input id="route-arrows" type="checkbox" checked> Direction arrows</label>
+<label class="demo-only">Route colors <select id="route-color"><option value="player">Player</option>
 <option value="vertical">Up / down</option></select></label>
-<label>Demo <select id="route-demo"><option value="">All demos</option></select></label>
-<label>Player <select id="route-player"><option value="">All players</option></select></label>
-<label>From (s) <input id="route-from" type="number" min="0" step="0.1"></label>
-<label>To (s) <input id="route-to" type="number" min="0" step="0.1"></label>
-<label><input id="show-jumps" type="checkbox" checked> Inferred jumps: orange path, green start, red landing</label>
+<label class="demo-only">Demo <select id="route-demo"><option value="">All demos</option></select></label>
+<label class="demo-only">Player <select id="route-player"><option value="">All players</option></select></label>
+<label class="demo-only">From (s) <input id="route-from" type="number" min="0" step="0.1"></label>
+<label class="demo-only">To (s) <input id="route-to" type="number" min="0" step="0.1"></label>
+<label class="demo-only"><input id="show-jumps" type="checkbox" checked> Inferred jumps: orange path, green start, red landing</label>
+<label id="waypoint-control" hidden><input id="show-waypoints" type="checkbox" checked> Waypoints</label>
+<label id="waypoint-path-control" hidden><input id="show-waypoint-paths" type="checkbox" checked> Waypoint paths</label>
+<label id="waypoint-selection-control" hidden><input id="selected-paths" type="checkbox"> Selected marker paths only</label>
 <label>Min Z <input id="minz" type="number" step="16"></label>
 <label>Max Z <input id="maxz" type="number" step="16"></label>
-<span>Low <span style="color:#36a9ff">&#9632;</span>
+<span class="demo-only">Low <span style="color:#36a9ff">&#9632;</span>
 <span style="color:#ffdc38">&#9632;</span> <span style="color:#ff4e21">&#9632;</span> High</span>
 </div>
 <p id="detail">3D: drag to orbit, right-drag to pan, scroll to zoom, click a point for details.</p>
-<p id="route-summary"></p>
-<details><summary>Player route colors</summary><div id="route-legend"></div></details>
-<details><summary id="jump-summary"></summary><p id="jump-status"></p><ul id="jump-list"></ul></details>
-<details><summary id="damage-summary">Self-damage</summary><p id="damage-status"></p><ul id="damage-list"></ul></details>
+<p id="waypoint-summary" hidden></p>
+<p class="demo-only" id="route-summary"></p>
+<details class="demo-only"><summary>Player route colors</summary><div id="route-legend"></div></details>
+<details class="demo-only"><summary id="jump-summary"></summary><p id="jump-status"></p><ul id="jump-list"></ul></details>
+<details class="demo-only"><summary id="damage-summary">Self-damage</summary><p id="damage-status"></p><ul id="damage-list"></ul></details>
 </header>
 <canvas id="view3d"></canvas>
 <canvas id="map" hidden></canvas>
@@ -78,6 +85,41 @@ button { cursor: pointer; }
 "use strict";
 const data = __DATA__;
 const cells = data.report.cells, surfaces = data.surfaces, size = data.report.cell_size;
+const waypointData = data.report.waypoints || null;
+const waypoints = waypointData ? waypointData.markers : [];
+const waypointByIndex = new Map(waypoints.map(m => [m.index, m]));
+const showWaypoints = document.getElementById("show-waypoints");
+const showWaypointPaths = document.getElementById("show-waypoint-paths");
+const selectedPaths = document.getElementById("selected-paths");
+let selectedWaypoint = null;
+for (const id of ["waypoint-control", "waypoint-path-control", "waypoint-selection-control", "waypoint-summary"]) {
+  document.getElementById(id).hidden = !waypointData;
+}
+if (waypointData) {
+  document.getElementById("waypoint-summary").textContent =
+    `${waypointData.file}: ${waypoints.length} markers. Cyan: custom; yellow: entity; red: selected. ` +
+    "Arrows show path direction; orange indicates flagged paths. Click a marker for details." +
+    (waypointData.ignored_commands.length ? ` Unsupported commands: ${waypointData.ignored_commands.join(", ")}.` : "");
+}
+function waypointVisible(marker) {
+  return marker.position[2] >= Number(minInput.value) && marker.position[2] <= Number(maxInput.value);
+}
+function waypointEdges() {
+  if (!showWaypoints.checked || !showWaypointPaths.checked) return [];
+  return waypoints.flatMap(marker => marker.paths
+    .filter(path => !selectedPaths.checked || marker.index === selectedWaypoint)
+    .map(path => ({source: marker, target: waypointByIndex.get(path.to), flags: path.flags}))
+    .filter(edge => edge.target && waypointVisible(edge.source) && waypointVisible(edge.target)));
+}
+function waypointDetail(marker) {
+  return `Marker ${marker.index} (${marker.classname}${marker.position_estimated ? ", estimated position" : ""}) ` +
+    `at (${marker.position.map(v => v.toFixed(1)).join(", ")}); zone ${marker.zone}; goal ${marker.goal}; ` +
+    `flags ${marker.flags || "none"}` +
+    (marker.view_offset === undefined ? "" : `; view offset ${marker.view_offset}`) + "; paths " +
+    (marker.paths.map(p => `${p.to}${p.flags ? ` [${p.flags}]` : ""}` +
+      (p.angle_hint === undefined ? "" : ` angle ${p.angle_hint}`) +
+      (p.rocket_jump ? ` rocket ${p.rocket_jump.join("/")}` : "")).join(", ") || "none");
+}
 const jumps = data.report.rocket_jump_candidates || [];
 const floors = surfaces.filter(s => s.floor);
 const canvas = document.getElementById("map"), ctx = canvas.getContext("2d");
@@ -207,6 +249,7 @@ for (const c of cells) {
   extend((c.index[0]+1)*size,(c.index[1]+1)*size,c.position[2]);
 }
 for (const route of routes) for (const p of route.trajectory) extend(p[1], p[2], p[3]);
+for (const marker of waypoints) extend(...marker.position);
 if (!Number.isFinite(bounds.minX)) {
   extend(0, 0, 0); extend(size, size, size);
 }
@@ -282,6 +325,26 @@ function draw() {
         ctx.fillStyle = color;
         ctx.beginPath(); ctx.arc(px(position[0]), py(position[1]), 4, 0, 2*Math.PI); ctx.fill();
       }
+      if (showWaypoints.checked) {
+        ctx.lineWidth = 1.5;
+        for (const edge of waypointEdges()) {
+          const a = edge.source.position, b = edge.target.position;
+          const x1 = px(a[0]), y1 = py(a[1]), x2 = px(b[0]), y2 = py(b[1]);
+          ctx.strokeStyle = edge.flags ? "#ff9d28" : "#7dc8ff";
+          ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+          const dx = x2-x1, dy = y2-y1, length = Math.hypot(dx, dy);
+          if (length > 2) {
+            const ux = dx/length, uy = dy/length, x = x1+dx*0.65, y = y1+dy*0.65;
+            ctx.moveTo(x-ux*7-uy*3, y-uy*7+ux*3); ctx.lineTo(x, y);
+            ctx.lineTo(x-ux*7+uy*3, y-uy*7-ux*3);
+          }
+          ctx.stroke();
+        }
+        for (const marker of waypoints.filter(waypointVisible)) {
+          ctx.fillStyle = marker.index === selectedWaypoint ? "#ff6060" : marker.custom ? "#50e4ed" : "#ffdc38";
+          ctx.beginPath(); ctx.arc(px(marker.position[0]), py(marker.position[1]), 4, 0, 2*Math.PI); ctx.fill();
+        }
+      }
     }
   }
 }
@@ -296,6 +359,7 @@ for (const control of routeControls) control.addEventListener("input", () => {
 });
 updateRouteSummary();
 canvas.addEventListener("mousemove", e => {
+  if (selectedWaypoint !== null && waypointData) return;
   const rect = canvas.getBoundingClientRect(), x = e.clientX-rect.left, y = e.clientY-rect.top;
   const low = Number(minInput.value), high = Number(maxInput.value);
   const hits = (showHeat.checked ? cells : []).filter(c => {
@@ -303,6 +367,21 @@ canvas.addEventListener("mousemove", e => {
     return c.position[2] >= low && c.position[2] <= high &&
            x >= left && x <= left+size*transform.scale && y >= top && y <= top+size*transform.scale;
   });
+  canvas.addEventListener("click", e => {
+    if (!showWaypoints.checked || !transform) return;
+    const rect = canvas.getBoundingClientRect(), x = e.clientX-rect.left, y = e.clientY-rect.top;
+    const visible = waypoints.filter(waypointVisible).map(marker => ({
+      marker, distance: Math.hypot(transform.px(marker.position[0])-x, transform.py(marker.position[1])-y)
+    })).filter(hit => hit.distance <= 10).sort((a, b) => a.distance-b.distance);
+    if (visible.length) {
+      selectedWaypoint = visible[0].marker.index;
+      detail.textContent = waypointDetail(visible[0].marker);
+      draw();
+    }
+  });
+  for (const control of [showWaypoints, showWaypointPaths, selectedPaths]) {
+    control.addEventListener("change", () => { if (!canvas.hidden) draw(); });
+  }
   detail.textContent = hits.length ? hits.map(c =>
     `Z ${c.index[2]*size}..${(c.index[2]+1)*size}: ${c.seconds.toFixed(2)} player-seconds, ` +
     `mean (${c.position.map(v => v.toFixed(1)).join(", ")}), ${c.samples} intervals`).join(" | ")

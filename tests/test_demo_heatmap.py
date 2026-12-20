@@ -221,6 +221,25 @@ def test_cli_writes_html_and_json(tmp_path: Path, collision_bsp: bytes, monkeypa
     assert "player occupancy" in html.read_text(encoding="utf-8")
 
 
+def test_cli_overlays_bot_on_demo(tmp_path: Path, collision_bsp: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    bsp, demo, bot = tmp_path / "testmap.bsp", tmp_path / "demo.mvd", tmp_path / "testmap.bot"
+    bsp.write_bytes(collision_bsp)
+    demo.touch()
+    bot.write_text("CreateMarker 140 64 24\nSetMarkerPath 1 0 3\n", encoding="utf-8")
+    monkeypatch.setattr(demo_heatmap, "_read_demo", lambda *_: _result())
+    html, report = tmp_path / "view.html", tmp_path / "view.json"
+    result = CliRunner().invoke(
+        cli.app, ["analyze-demo", str(bsp), str(demo), "--bot", str(bot),
+                  "--out", str(html), "--report", str(report)],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(report.read_text(encoding="utf-8"))["waypoints"]["markers"][0]["paths"][0]["to"] == 3
+    assert '"waypoints"' in html.read_text(encoding="utf-8")
+    result = CliRunner().invoke(cli.app, ["analyze-demo", str(bsp), str(demo), "--bot", str(bot), "--out", str(bot)])
+    assert result.exit_code != 0
+    assert bot.read_text(encoding="utf-8").startswith("CreateMarker")
+
+
 def test_cli_prevents_overwriting_inputs(tmp_path: Path) -> None:
     bsp = tmp_path / "testmap.bsp"
     demo = tmp_path / "demo.mvd"

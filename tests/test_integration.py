@@ -17,7 +17,13 @@ import pytest
 from qw_waypoint_gen.exporters.frogbot_qc import render_frogbot_qc
 from qw_waypoint_gen.exporters.ktx_bot import render_ktx_bot
 from qw_waypoint_gen.generator import generate_waypoints
-from qw_waypoint_gen.nav.connectivity import find_trap_links
+from qw_waypoint_gen.nav.connectivity import find_trap_links, largest_region
+from qw_waypoint_gen.nav.markers import static_solid_models
+from qw_waypoint_gen.parsers.bsp_parser import QuakeBsp
+from qw_waypoint_gen.sim.bot_run import BotRunSimulator
+from qw_waypoint_gen.sim.flight import FlightSimulator
+from qw_waypoint_gen.sim.hull_trace import HULL_POINT, CompositeTracer, HullTracer
+from qw_waypoint_gen.sim.movement import MovementSimulator
 from qw_waypoint_gen.validation.checks import validate
 
 _SERVER_DIR = Path(__file__).resolve().parents[2] / "mvdsv-ktx-docker-main"
@@ -111,4 +117,55 @@ def test_no_path_leads_into_a_dead_end(map_name: str) -> None:
         pytest.skip(f"{map_name}.bsp not available")
     result = generate_waypoints(_MAPS_DIR / f"{map_name}.bsp")
     assert not find_trap_links((m.index, dst) for m in result.markers for dst in m.paths)
+    assert not validate(result.markers)
+
+
+def test_q1q3monsoon_mega_is_connected_via_ledge() -> None:
+    if not _map_available("q1q3monsoon"):
+        pytest.skip("q1q3monsoon.bsp not available")
+    result = generate_waypoints(_MAPS_DIR / "q1q3monsoon.bsp")
+    mega = next(
+        m for m in result.markers
+        if m.classname == "item_health" and m.entity is not None and m.entity.properties.get("spawnflags") == "2"
+    )
+    core = largest_region((marker.index, dst) for marker in result.markers for dst in marker.paths)
+    assert mega.index in core
+    assert any(
+        m.is_custom and m.index in core and m.nav_pos is not None
+        and 0 < m.nav_pos.x < 352 and abs(m.nav_pos.y - 124) < 1 and abs(m.nav_pos.z - 312) < 1
+        for m in result.markers
+    )
+    bsp = QuakeBsp.load(_MAPS_DIR / "q1q3monsoon.bsp")
+    tracer = CompositeTracer.for_player(bsp, static_solid_models(bsp))
+    movement = MovementSimulator(tracer, HullTracer.for_world_hull(bsp, HULL_POINT))
+    bot = BotRunSimulator(movement, FlightSimulator(tracer, movement))
+    assert mega.nav_pos is not None and mega.entity is not None and mega.entity.origin is not None
+    origin = mega.entity.origin
+    approaches = [
+        m for m in result.markers
+        if mega.index in m.paths and m.index in core and m.nav_pos is not None
+        and 0 < m.nav_pos.x < 352 and abs(m.nav_pos.y - 124) < 1 and abs(m.nav_pos.z - 312) < 1
+    ]
+    assert approaches
+    # KTX's expanded marker trigger is larger than its actual item pickup box.
+    picked_up = False
+    for approach in approaches:
+        position = approach.nav_pos
+        assert position is not None
+        for _ in range(30):
+            if (
+                origin.x - 17 <= position.x <= origin.x + 79
+                and origin.y - 17 <= position.y <= origin.y + 79
+                and abs(position.z - mega.nav_pos.z) < 32
+            ):
+                picked_up = True
+                break
+            next_pos = bot._run(position, mega.nav_pos)
+            if next_pos is None:
+                next_pos = bot._jump_across(position, mega.nav_pos)
+            if next_pos is None:
+                break
+            position = next_pos
+    assert picked_up
+    assert mega.goal > 0
     assert not validate(result.markers)

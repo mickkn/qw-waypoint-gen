@@ -27,6 +27,7 @@ from qw_waypoint_gen.generator import generate_waypoints
 from qw_waypoint_gen.heatmap.analysis import DemoAnalysisError, analyze_demos, map_surfaces
 from qw_waypoint_gen.heatmap.preferences import HeatmapError
 from qw_waypoint_gen.heatmap.viewer import render_heatmap
+from qw_waypoint_gen.nav.bot_file import BotFileError, load_bot_file
 from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS
 from qw_waypoint_gen.nav.markers import KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.zones import ZoneAssignmentError
@@ -179,19 +180,23 @@ def analyze_demo(
     report: Path | None = typer.Option(None, "--report", help="JSON grid and routes; defaults to <map>.heatmap.json."),
     analyzer: str = typer.Option("qw-analyze", help="Path to the external qw-analyze executable."),
     cell_size: float = typer.Option(64.0, help="3D heatmap cell size in map units."),
+    bot: Path | None = typer.Option(None, "--bot", exists=True, readable=True, dir_okay=False,
+                                    help="Overlay a KTX .bot waypoint file."),
 ) -> None:
     """Analyze MVD player movement and render a map overview."""
     html_path = out or Path(f"{bsp_file.stem.lower()}.heatmap.html")
     json_path = report or Path(f"{bsp_file.stem.lower()}.heatmap.json")
-    inputs = {path.resolve() for path in [bsp_file, *demos]}
+    inputs = {path.resolve() for path in [bsp_file, *demos, *([bot] if bot is not None else [])]}
     if html_path.resolve() == json_path.resolve() or {html_path.resolve(), json_path.resolve()} & inputs:
         raise typer.BadParameter("Output paths must differ from each other and the input files")
     try:
         heatmap = analyze_demos(bsp_file, demos, analyzer, cell_size)
+        if bot is not None:
+            heatmap["waypoints"] = load_bot_file(bsp_file, bot)
         surfaces = map_surfaces(bsp_file)
         html_path.write_text(render_heatmap(heatmap, surfaces), encoding="utf-8")
         json_path.write_text(json.dumps(heatmap, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    except (DemoAnalysisError, BspParseError, OSError) as exc:
+    except (DemoAnalysisError, BspParseError, BotFileError, OSError, UnicodeError) as exc:
         typer.echo(f"Demo analysis failed: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     for demo in heatmap["demos"]:
@@ -207,6 +212,29 @@ def analyze_demo(
         "html": str(html_path),
         "report": str(json_path),
     }, indent=2))
+
+
+@app.command("visualize-bot")
+def visualize_bot(
+    bsp_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Matching map BSP."),
+    bot_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="KTX .bot route file."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="HTML output; defaults to <map>.waypoints.html."),
+) -> None:
+    """Render a KTX waypoint file on an interactive 3D map."""
+    target = out or Path(f"{bsp_file.stem.lower()}.waypoints.html")
+    if target.resolve() in {bsp_file.resolve(), bot_file.resolve()}:
+        raise typer.BadParameter("Output must not overwrite an input file", param_hint="--out")
+    try:
+        waypoints = load_bot_file(bsp_file, bot_file)
+        report = {"map": bsp_file.stem, "cell_size": 64, "cells": [], "waypoints": waypoints,
+                  "waypoint_only": True}
+        target.write_text(render_heatmap(report, map_surfaces(bsp_file)), encoding="utf-8")
+    except (BspParseError, BotFileError, OSError, UnicodeError) as exc:
+        typer.echo(f"Waypoint visualization failed: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for name in waypoints["ignored_commands"]:
+        typer.echo(f"Warning: unsupported bot command {name}", err=True)
+    typer.echo(json.dumps({"markers": len(waypoints["markers"]), "output": str(target)}, indent=2))
 
 
 @app.command("batch")

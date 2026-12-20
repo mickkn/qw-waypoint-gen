@@ -10,9 +10,9 @@
 from __future__ import annotations
 
 from qw_waypoint_gen.geom.vector import vec3
-from qw_waypoint_gen.models import Entity
+from qw_waypoint_gen.models import Entity, Surface
 from qw_waypoint_gen.nav.goals import assign_goals
-from qw_waypoint_gen.nav.markers import Marker, build_entity_markers, is_deathmatch_entity
+from qw_waypoint_gen.nav.markers import Marker, _ledge_samples, build_entity_markers, is_deathmatch_entity
 from qw_waypoint_gen.nav.zones import MAX_MARKERS_PER_ZONE, assign_zones
 
 
@@ -63,6 +63,34 @@ def test_entity_marker_numbering_matches_addtoque_order() -> None:
     assert 4 == len(markers)
     assert ["item_health", "weapon_rocketlauncher", "info_player_deathmatch", "door"] == [m.classname for m in markers]
     assert [1, 2, 3, 4] == [m.index for m in markers]
+
+
+def test_ledge_samples_probe_both_sides_of_narrow_faces() -> None:
+    class LedgeBsp(_FakeBsp):
+        def surfaces(self, model_index: int) -> list[Surface]:
+            return [
+                Surface(
+                    vertices=[vec3(0, 0, 0), vec3(256, 0, 0), vec3(256, 8, 0), vec3(0, 8, 0)],
+                    normal=vec3(0, 0, 1),
+                    texture="stone",
+                ),
+                Surface(
+                    vertices=[vec3(0, 0, 0), vec3(256, 0, 0), vec3(256, 64, 0), vec3(0, 64, 0)],
+                    normal=vec3(0, 0, 1),
+                    texture="stone",
+                ),
+                Surface(
+                    vertices=[vec3(0, 0, 0), vec3(256, 0, 0), vec3(256, 8, 0), vec3(0, 8, 0)],
+                    normal=vec3(0, 0, 1),
+                    texture="*lava",
+                ),
+            ]
+
+    samples = _ledge_samples(LedgeBsp([]), 128)
+    assert {point.as_tuple() for point in samples} == {
+        (64.0, -12.0, 25.0), (64.0, 20.0, 25.0),
+        (192.0, -12.0, 25.0), (192.0, 20.0, 25.0),
+    }
 
 
 def _chain_markers(count: int) -> list[Marker]:

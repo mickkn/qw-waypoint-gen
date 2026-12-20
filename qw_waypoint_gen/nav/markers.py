@@ -121,6 +121,11 @@ NOT_IN_DEATHMATCH = 2048
 
 _MIN_MARKER_SPACING = 100.0
 _ENTITY_CLEARANCE = 64.0
+# A player can stand partly over an edge, even when a narrow face's center
+# lies inside the player hull expanded by an adjacent wall.
+_LEDGE_MAX_WIDTH = 24.0
+_LEDGE_MIN_LENGTH = 128.0
+_LEDGE_PROBE_OFFSET = 16.0
 # Spacing growth per retry when custom markers exceed the marker budget. The
 # attempt cap keeps the widest spacing (~231 units) well inside the default
 # 400-unit link distance so the sparser markers still connect.
@@ -366,6 +371,11 @@ def build_custom_markers(
         list[Marker]: Custom markers numbered after the entity markers.
     """
     grounds: list[GroundInfo] = []
+    for sample in _ledge_samples(bsp, grid):
+        ground = sim.snap_to_ground(sample, max_drop=2.0)
+        if ground is None or ground.contents in (CONTENTS_SLIME, CONTENTS_LAVA):
+            continue
+        grounds.append(ground)
     for sample in _floor_samples(bsp, grid):
         ground = sim.snap_to_ground(sample)
         if ground is None or ground.contents in (CONTENTS_SLIME, CONTENTS_LAVA):
@@ -517,6 +527,40 @@ def _floor_samples(bsp: QuakeBsp, grid: float) -> list[Vec3]:
                     samples.append(vec3(x, y, z + ORIGIN_ABOVE_FLOOR + 1.0))
                 y += grid
             x += grid
+    return samples
+
+
+def _ledge_samples(bsp: QuakeBsp, grid: float) -> list[Vec3]:
+    """Probe beside long, narrow faces where the player's hull can overhang."""
+    samples: list[Vec3] = []
+    surfaces = bsp.surfaces(model_index=0)
+    for model_index in static_solid_models(bsp):
+        surfaces.extend(bsp.surfaces(model_index=model_index))
+    for surface in surfaces:
+        if surface.normal.z < 0.99 or surface.texture.lower().startswith(("sky", "*lava", "*slime")):
+            continue
+        vertices = surface.vertices
+        if len(vertices) < 3:
+            continue
+        edges = [(vertices[(i + 1) % len(vertices)] - vertex) for i, vertex in enumerate(vertices)]
+        edge = max(edges, key=lambda v: math.hypot(v.x, v.y))
+        length = math.hypot(edge.x, edge.y)
+        if length < _LEDGE_MIN_LENGTH:
+            continue
+        ux, uy = edge.x / length, edge.y / length
+        along = [v.x * ux + v.y * uy for v in vertices]
+        across = [-v.x * uy + v.y * ux for v in vertices]
+        if max(across) - min(across) > _LEDGE_MAX_WIDTH:
+            continue
+        lo, hi = min(along), max(along)
+        mid = (min(across) + max(across)) / 2.0
+        count = max(1, math.ceil((hi - lo) / max(grid, _LEDGE_MIN_LENGTH)))
+        z = max(v.z for v in vertices) + ORIGIN_ABOVE_FLOOR + 1.0
+        for i in range(count):
+            distance = lo + (hi - lo) * (i + 0.5) / count
+            for offset in (-_LEDGE_PROBE_OFFSET, _LEDGE_PROBE_OFFSET):
+                side = mid + offset
+                samples.append(vec3(distance * ux - side * uy, distance * uy + side * ux, z))
     return samples
 
 

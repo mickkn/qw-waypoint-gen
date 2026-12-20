@@ -16,7 +16,7 @@ function openViewer(report, webgl = true) {
   const context2d = new Proxy({}, {get: () => () => {}});
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      value: "", checked: true, hidden: id === "map", disabled: false,
+      value: "", checked: id !== "selected-paths", hidden: id === "map", disabled: false,
       clientWidth: 800, clientHeight: 600, options: [{value: ""}], handlers: {},
       get length() { return this.options.length; },
       set length(n) {
@@ -46,6 +46,8 @@ function openViewer(report, webgl = true) {
   vm.runInContext(viewer, context);
   return {element, evaluate: code => vm.runInContext(code, context),
     arrows: () => lastScene.getObjectByName("route-direction-arrows"),
+    waypointPoints: () => lastScene.getObjectByName("waypoint-markers"),
+    waypointPaths: () => lastScene.getObjectByName("waypoint-paths"),
     lines: () => lastScene.children.find(child => child.isLineSegments)};
 }
 
@@ -150,4 +152,29 @@ test("self-damage reports distinguish reconstructed events from unavailable data
   assert.equal(view.element("damage-summary").textContent, "1 self-damage event(s)");
   assert.match(view.element("damage-status").textContent, /source: reconstructed/);
   assert.match(view.element("damage-status").textContent, /unavailable: no damage stream/);
+});
+
+test("waypoint overlay shows directed paths, filters, and selected marker details", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "item_health", custom: false, zone: 1, goal: 2,
+      flags: "", paths: [{slot: 0, to: 2, flags: "j"}]},
+    {index: 2, position: [100, 0, 48], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: [{slot: 0, to: 1, flags: ""}]}
+  ]};
+  const view = openViewer(data);
+  assert.equal(view.waypointPoints().count, 2);
+  assert.equal(view.waypointPaths().geometry.getAttribute("position").count, 12);
+  assert.match(view.evaluate("waypointDetail(waypoints[0])"), /goal 2; flags none; paths 2 \[j\]/);
+  view.evaluate("selectedWaypoint = 1");
+  view.element("selected-paths").checked = true;
+  view.element("selected-paths").emit("change");
+  assert.equal(view.waypointPaths().geometry.getAttribute("position").count, 6);
+  view.element("minz").value = "30";
+  view.element("minz").emit("input");
+  assert.equal(view.waypointPoints().count, 1);
+  assert.equal(view.waypointPaths().geometry.getAttribute("position").count, 0);
+  view.element("show-waypoints").checked = false;
+  view.element("show-waypoints").emit("change");
+  assert.equal(view.waypointPoints().count, 0);
 });

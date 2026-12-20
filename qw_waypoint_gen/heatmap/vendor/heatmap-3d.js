@@ -94,6 +94,59 @@
   arrows.renderOrder = 3;
   arrows.name = "route-direction-arrows";
   scene.add(arrows);
+  const waypointGeometry = new THREE.SphereGeometry(Math.max(size*0.12, 4), 10, 7);
+  const waypointPoints = new THREE.InstancedMesh(waypointGeometry, new THREE.MeshBasicMaterial({
+    depthTest: false
+  }), waypoints.length);
+  waypointPoints.name = "waypoint-markers";
+  waypointPoints.frustumCulled = false;
+  waypointPoints.renderOrder = 4;
+  scene.add(waypointPoints);
+  const waypointLineGeometry = new THREE.BufferGeometry();
+  const waypointLines = new THREE.LineSegments(waypointLineGeometry, new THREE.LineBasicMaterial({
+    vertexColors: true, depthTest: false
+  }));
+  waypointLines.name = "waypoint-paths";
+  waypointLines.renderOrder = 3;
+  scene.add(waypointLines);
+  let visibleWaypoints = [];
+  function updateWaypoints() {
+    visibleWaypoints = showWaypoints.checked ? waypoints.filter(waypointVisible) : [];
+    const matrix = new THREE.Matrix4(), color = new THREE.Color();
+    visibleWaypoints.forEach((marker, index) => {
+      matrix.makeTranslation(...marker.position);
+      waypointPoints.setMatrixAt(index, matrix);
+      color.set(marker.index === selectedWaypoint ? 0xff6060 : marker.custom ? 0x50e4ed : 0xffdc38);
+      waypointPoints.setColorAt(index, color);
+    });
+    waypointPoints.count = visibleWaypoints.length;
+    waypointPoints.instanceMatrix.needsUpdate = true;
+    if (waypointPoints.instanceColor) waypointPoints.instanceColor.needsUpdate = true;
+    waypointPoints.boundingSphere = null;
+    const positions = [], colors = [];
+    for (const edge of waypointEdges()) {
+      const start = new THREE.Vector3(...edge.source.position), end = new THREE.Vector3(...edge.target.position);
+      const direction = end.clone().sub(start), length = direction.length();
+      color.set(edge.flags ? 0xff9d28 : 0x7dc8ff);
+      function segment(a, b) {
+        positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+      }
+      segment(start, end);
+      if (!length) continue;
+      direction.normalize();
+      const side = new THREE.Vector3().crossVectors(direction,
+        Math.abs(direction.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0)).normalize();
+      const tip = start.clone().lerp(end, 0.65), head = Math.min(12, length*0.25);
+      const base = tip.clone().addScaledVector(direction, -head);
+      for (const sign of [-1, 1]) segment(base.clone().addScaledVector(side, sign*head*0.5), tip);
+    }
+    waypointLineGeometry.dispose();
+    waypointLineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    waypointLineGeometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    waypointLineGeometry.computeBoundingSphere();
+    render();
+  }
   function updateRoutes() {
     const positions = [], colors = [], arrowPositions = [], arrowColors = [];
     const color = new THREE.Color();
@@ -191,8 +244,9 @@
     mode2d.setAttribute("aria-pressed", String(!is3d));
     reset.hidden = !is3d;
     geometryControl.hidden = !is3d;
-    detail.textContent = is3d ? hint : "Move the pointer over a cell for its coordinates and player-seconds.";
-    if (is3d) resize(); else draw();
+    detail.textContent = selectedWaypoint !== null ? waypointDetail(waypointByIndex.get(selectedWaypoint)) :
+      is3d ? hint : "Move the pointer over a cell for its coordinates and player-seconds.";
+    if (is3d) { updateWaypoints(); resize(); } else draw();
   }
   mode3d.addEventListener("click", () => selectView(true));
   mode2d.addEventListener("click", () => selectView(false));
@@ -207,6 +261,11 @@
   maxInput.addEventListener("input", updateRoutes);
   minInput.addEventListener("input", updateHeat);
   maxInput.addEventListener("input", updateHeat);
+  for (const control of [showWaypoints, showWaypointPaths, selectedPaths]) {
+    control.addEventListener("change", updateWaypoints);
+  }
+  minInput.addEventListener("input", updateWaypoints);
+  maxInput.addEventListener("input", updateWaypoints);
   window.addEventListener("resize", resize);
   view.addEventListener("contextmenu", e => e.preventDefault());
   let drag = null;
@@ -238,8 +297,14 @@
       const mouse = new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1);
       const ray = new THREE.Raycaster();
       ray.setFromCamera(mouse, camera);
+      const waypointHit = showWaypoints.checked ? ray.intersectObject(waypointPoints)[0] : null;
       const hit = heat.visible ? ray.intersectObject(heat)[0] : null;
-      if (hit && hit.instanceId !== undefined) {
+      if (waypointHit && waypointHit.instanceId !== undefined) {
+        const marker = visibleWaypoints[waypointHit.instanceId];
+        selectedWaypoint = marker.index;
+        detail.textContent = waypointDetail(marker);
+        updateWaypoints();
+      } else if (hit && hit.instanceId !== undefined) {
         const c = visibleCells[hit.instanceId];
         detail.textContent = `${c.seconds.toFixed(2)} player-seconds; mean (${c.position.map(v => v.toFixed(1)).join(", ")}); ${c.samples} intervals.`;
       } else detail.textContent = hint;
@@ -254,5 +319,6 @@
   }, {passive: false});
   updateHeat();
   updateRoutes();
+  updateWaypoints();
   resize();
 })();
