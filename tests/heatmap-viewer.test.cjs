@@ -26,15 +26,20 @@ function openViewer(report, webgl = true) {
       },
       add(option) { this.options.push(option); },
       addEventListener(event, callback) { (this.handlers[event] ||= []).push(callback); },
-      emit(event) { for (const callback of this.handlers[event] || []) callback({}); },
-      setAttribute() {}, appendChild() {}, replaceChildren() {}, getContext() { return context2d; }
+      emit(event, data = {}) { for (const callback of this.handlers[event] || []) callback(data); },
+      setAttribute() {}, appendChild() {}, replaceChildren() {}, getContext() { return context2d; },
+      setPointerCapture() {}, getBoundingClientRect() { return {left: 0, top: 0, width: 800, height: 600}; }
     });
     return elements.get(id);
   }
-  let lastScene, downloaded = "";
+  let lastScene, lastCamera, resizeObserver, downloaded = "";
   const context = vm.createContext({
     console, document: {getElementById: element, createElement: () => ({style: {}})},
     window: {devicePixelRatio: 1, addEventListener() {}, confirm: () => true},
+    ResizeObserver: class {
+      constructor(callback) { resizeObserver = callback; }
+      observe(target) { assert.equal(target, element("map-viewport")); }
+    },
     Blob: class { constructor(parts) { downloaded = parts.join(""); } },
     URL: {createObjectURL: () => "blob:test", revokeObjectURL() {}}, setTimeout() {},
     Option: function(text, value) { this.text = text; this.value = value; }
@@ -44,7 +49,7 @@ function openViewer(report, webgl = true) {
   context.THREE.WebGLRenderer = class {
     constructor() { if (!webgl) throw new Error("no WebGL"); }
     setClearColor() {} setPixelRatio() {} setSize() {}
-    render(scene) { lastScene = scene; }
+    render(scene, camera) { lastScene = scene; lastCamera = camera; }
   };
   vm.runInContext(shared.replace("__DATA__", JSON.stringify({report, surfaces: []})), context);
   vm.runInContext(editor, context);
@@ -53,7 +58,8 @@ function openViewer(report, webgl = true) {
     arrows: () => lastScene.getObjectByName("route-direction-arrows"),
     waypointPoints: () => lastScene.getObjectByName("waypoint-markers"),
     waypointPaths: () => lastScene.getObjectByName("waypoint-paths"),
-    lines: () => lastScene.children.find(child => child.isLineSegments), downloaded: () => downloaded};
+    lines: () => lastScene.children.find(child => child.isLineSegments), downloaded: () => downloaded,
+    resizeViewport: () => resizeObserver(), camera: () => lastCamera};
 }
 
 function report() {
@@ -119,6 +125,20 @@ test("invalid ranges draw no edges, top-down and WebGL fallback remain usable", 
   view.element("route-from").emit("input");
   assert.equal(view.evaluate("routeEdges(routes[0]).length"), 0);
   assert.match(view.element("route-summary").textContent, /From must not exceed To/);
+});
+
+test("viewport resizing updates both 3D projection and top-down canvas", () => {
+  const view = openViewer(report());
+  view.element("view3d").clientWidth = 460;
+  view.element("view3d").clientHeight = 500;
+  view.resizeViewport();
+  assert.equal(view.camera().aspect, 460 / 500);
+  view.element("mode2d").emit("click");
+  view.element("map").clientWidth = 460;
+  view.element("map").clientHeight = 500;
+  view.resizeViewport();
+  assert.equal(view.element("map").width, 460);
+  assert.equal(view.element("map").height, 500);
 });
 
 test("older reports work without routes or geometry", () => {
@@ -256,4 +276,95 @@ test("floor placement and numeric selection work without changing entity markers
   view.element("editor-select").emit("click");
   view.element("editor-move").emit("click");
   assert.match(view.element("editor-status").textContent, /cannot be moved/);
+});
+
+test("top-down shift-click chooses destination and preserves existing path flags", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: [{slot: 0, to: 2, flags: "r", rocket_jump: [70, 90, 0]}]},
+    {index: 2, position: [100, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []},
+    {index: 3, position: [200, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const view = openViewer(data);
+  view.element("mode2d").emit("click");
+  assert.equal(view.element("map").handlers.click.length, 1);
+  for (let i = 0; i < 3; i++) view.element("map").emit("mousemove", {clientX: 0, clientY: 0});
+  assert.equal(view.element("map").handlers.click.length, 1);
+  assert.equal(view.element("selected-paths").handlers.change.length, 2);
+  function click(index, shiftKey = false) {
+    const [clientX, clientY] = view.evaluate(
+      `[transform.px(waypoints[${index - 1}].position[0]), transform.py(waypoints[${index - 1}].position[1])]`
+    );
+    view.element("map").emit("click", {clientX, clientY, shiftKey});
+  }
+  click(2, true);
+  assert.match(view.element("editor-status").textContent, /Select a source/);
+  assert.equal(view.element("editor").open, true);
+  click(1);
+  click(2, true);
+  assert.equal(view.evaluate("selectedWaypoint"), 1);
+  assert.equal(view.element("editor-destination").value, 2);
+  assert.equal(view.element("editor-path-flags").value, "r");
+  assert.equal(view.element("editor").open, true);
+  assert.equal(view.evaluate("waypoints[0].paths[0].rocket_jump[0]"), 70);
+  view.element("editor-link").emit("click");
+  assert.equal(view.evaluate("waypoints[0].paths[0].rocket_jump[0]"), 70);
+  click(3, true);
+  assert.equal(view.element("editor-path-flags").value, "");
+  assert.equal(view.evaluate("waypoints[0].paths.length"), 1);
+  click(1, true);
+  assert.match(view.element("editor-status").textContent, /different destination/);
+  click(2);
+  assert.equal(view.evaluate("selectedWaypoint"), 2);
+  assert.equal(view.element("editor-destination").value, "");
+});
+
+test("3D shift-click targets a marker without placing a floor marker", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []},
+    {index: 2, position: [100, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const view = openViewer(data);
+  view.evaluate(`let testHit = 0;
+  THREE.Raycaster.prototype.intersectObject = function(object) {
+    return object.name === "waypoint-markers" ? [{instanceId: testHit}] : [];
+  }`);
+  function click(shiftKey) {
+    view.element("view3d").emit("pointerdown", {button: 0, clientX: 20, clientY: 20, pointerId: 1});
+    view.element("view3d").emit("pointerup", {clientX: 20, clientY: 20, shiftKey});
+  }
+  click(false);
+  assert.equal(view.evaluate("selectedWaypoint"), 1);
+  view.evaluate("testHit = 1");
+  view.element("editor-pick").emit("click");
+  click(true);
+  assert.equal(view.evaluate("selectedWaypoint"), 1);
+  assert.equal(view.element("editor-destination").value, 2);
+  assert.equal(view.evaluate("waypoints.length"), 2);
+  assert.equal(view.evaluate("waypointPlacementActive"), true);
+});
+
+test("deletion and undo clear stale destination values", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []},
+    {index: 2, position: [100, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const view = openViewer(data);
+  view.evaluate("selectedWaypoint = 1; waypointSelected(); waypointDestinationSelected(waypoints[1])");
+  view.element("editor-delete").emit("click");
+  assert.equal(view.element("editor-destination").value, "");
+  view.element("editor-destination").value = "1";
+  view.element("editor-path-flags").value = "j";
+  view.element("editor-undo").emit("click");
+  assert.equal(view.element("editor-destination").value, "");
+  assert.equal(view.element("editor-path-flags").value, "");
 });

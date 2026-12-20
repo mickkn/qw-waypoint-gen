@@ -31,29 +31,98 @@ _PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__ - __VIEW_TITLE__</title>
 <style>
-body { margin: 0; background: #141a22; color: #e4e9ef; font: 14px sans-serif; }
-header { padding: 14px 18px; }
-h1 { margin: 0 0 8px; font-size: 19px; }
-p { margin: 6px 0; color: #bac5d1; }
-.controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
-label { display: flex; gap: 7px; align-items: center; }
-input[type="number"] { width: 100px; }
-canvas { display: block; width: 100%; height: calc(100vh - 150px); min-height: 360px; }
-canvas[hidden], [hidden] { display: none; }
-button { cursor: pointer; }
-#detail { min-height: 18px; }
+:root {
+  color-scheme: dark;
+  --background: #0e141c;
+  --panel: #151f2b;
+  --panel-raised: #1b2938;
+  --border: #334455;
+  --text: #e5edf5;
+  --muted: #a4b4c5;
+  --accent: #60d3dc;
+}
+* { box-sizing: border-box; }
+body {
+  display: grid; grid-template-rows: auto minmax(360px, 1fr); min-height: 100vh; height: 100vh;
+  margin: 0; background: var(--background); color: var(--text);
+  font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+header {
+  padding: 16px 20px; background: linear-gradient(145deg, #1a2938, #111b26);
+  border-bottom: 1px solid var(--border); box-shadow: 0 8px 24px #0004;
+}
+h1 { margin: 0 0 8px; font-size: 20px; font-weight: 650; letter-spacing: .01em; }
+p { margin: 8px 0; color: var(--muted); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.viewer-controls { padding: 10px; border: 1px solid #304252; border-radius: 10px; background: #0f1923a8; }
+label { display: inline-flex; gap: 7px; align-items: center; color: #c4d2de; font-size: 13px; }
+.viewer-controls label { padding: 3px 5px; }
+button, input, select { font: inherit; }
+button, input:not([type="checkbox"]), select {
+  min-height: 34px; border: 1px solid var(--border); border-radius: 6px;
+  background: #111b26; color: var(--text);
+}
+button { padding: 6px 11px; background: #223244; cursor: pointer; font-weight: 600; }
+button:hover:not(:disabled) { background: #30475b; border-color: #668299; }
+button:active:not(:disabled) { background: #192b3a; }
+button[aria-pressed="true"] { color: #081c21; background: var(--accent); border-color: var(--accent); }
+button:disabled, input:disabled, select:disabled { opacity: .48; cursor: not-allowed; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+input:not([type="checkbox"]), select { padding: 5px 8px; }
+input[type="number"] { width: 94px; }
+input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.workspace { display: flex; position: relative; min-height: 360px; }
+.map-viewport { flex: 1; min-width: 0; min-height: 0; }
+canvas { display: block; width: 100%; height: 100%; }
+canvas[hidden], [hidden] { display: none !important; }
+#detail { min-height: 20px; color: #d3e2ed; }
+#waypoint-summary, #route-summary { font-size: 12px; }
 .waypoint-only .demo-only { display: none; }
-#editor { margin: 10px 0; padding: 10px; border: 1px solid #536474; }
-#editor .controls { gap: 8px; margin: 8px 0; }
-#editor input[type="number"] { width: 70px; }
-#editor-status { color: #ffcd7a; white-space: pre-wrap; }
+details { color: var(--muted); }
+summary { cursor: pointer; color: #d4e5ef; font-weight: 600; }
+header > details.demo-only { margin-top: 6px; }
+#editor {
+  flex: 0 0 150px; align-self: stretch; overflow-y: auto;
+  border-right: 1px solid var(--border); background: var(--panel);
+}
+#editor[open] { flex-basis: 340px; }
+#editor > summary { position: sticky; top: 0; z-index: 1; padding: 12px 14px; color: var(--text); background: var(--panel); }
+#editor[open] > summary { border-bottom: 1px solid var(--border); }
+.editor-content { padding: 4px 14px 12px; }
+.editor-intro { font-size: 12px; }
+.editor-section { margin-top: 10px; padding: 10px; border: 1px solid #2b3c4d; border-radius: 8px; background: #111b26; }
+.editor-section h2 { margin: 0 0 8px; color: #92a9ba; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+#editor .controls { gap: 8px; }
+#editor input[type="number"] { width: 76px; }
+#editor input[type="text"] { width: 82px; }
+#editor-export { color: #082025; background: var(--accent); border-color: var(--accent); }
+#editor-export:hover:not(:disabled) { background: #8be5eb; }
+#editor-delete, #editor-unlink { color: #ffc2bf; }
+#editor-status {
+  position: sticky; bottom: 0; margin-bottom: 0; padding: 8px; border-radius: 6px;
+  color: #ffcd7a; background: #1b2938; white-space: pre-wrap;
+}
+#editor-status:empty { display: none; }
+@media (max-width: 700px) {
+  #editor { position: absolute; top: 0; left: 0; z-index: 2; max-height: 100%; box-shadow: 0 4px 16px #0008; }
+  #editor[open] { width: min(340px, 75%); }
+}
+@media (max-width: 600px) {
+  body { grid-template-rows: auto minmax(320px, 1fr); }
+  header { padding: 12px; }
+  .viewer-controls { gap: 6px; }
+  .editor-content { padding: 4px 10px 10px; }
+  .workspace { min-height: 320px; }
+}
 </style>
 </head>
 <body class="__BODY_CLASS__">
 <header>
 <h1>__TITLE__ - __VIEW_TITLE__</h1>
 <p class="demo-only">Alive-player time, not necessarily journeys. Brighter means more time; airborne positions are included.</p>
-<div class="controls">
+<div class="controls viewer-controls">
 <button id="mode3d" type="button" aria-pressed="true">3D view</button>
 <button id="mode2d" type="button" aria-pressed="false">Top-down view</button>
 <button id="reset3d" type="button">Reset camera</button>
@@ -78,9 +147,20 @@ button { cursor: pointer; }
 </div>
 <p id="detail">3D: drag to orbit, right-drag to pan, scroll to zoom, click a point for details.</p>
 <p id="waypoint-summary" hidden></p>
+<p class="demo-only" id="route-summary"></p>
+<details class="demo-only"><summary>Player route colors</summary><div id="route-legend"></div></details>
+<details class="demo-only"><summary id="jump-summary"></summary><p id="jump-status"></p><ul id="jump-list"></ul></details>
+<details class="demo-only"><summary id="damage-summary">Self-damage</summary><p id="damage-status"></p><ul id="damage-list"></ul></details>
+</header>
+<main class="workspace">
 <details id="editor" hidden>
 <summary>Waypoint editor</summary>
-<p>Changes stay in this page until exported. Coordinates are player origins. Changes are not collision-tested.</p>
+<div class="editor-content">
+<p class="editor-intro">Changes stay in this page until exported. Coordinates are player origins. Changes are not collision-tested.</p>
+<section class="editor-section">
+<h2>Actions</h2>
+<p class="editor-intro">Select a marker in either view. Add one by coordinates or place it on a visible 3D floor.
+Only custom markers can be moved or deleted; deleting one also removes incoming paths.</p>
 <div class="controls">
 <button id="editor-add" type="button">Add marker at coordinates</button>
 <button id="editor-pick" type="button">Place on 3D floor</button>
@@ -89,6 +169,11 @@ button { cursor: pointer; }
 <button id="editor-validate" type="button">Check route</button>
 <button id="editor-export" type="button">Export .bot</button>
 </div>
+</section>
+<section class="editor-section">
+<h2>Selected marker</h2>
+<p class="editor-intro">Click a marker or enter its number. Edit coordinates and use Move selected, or change its
+zone, goal and marker flags and use Apply marker settings.</p>
 <div class="controls">
 <label>Marker # <input id="editor-select-index" type="number" min="1" step="1"></label>
 <button id="editor-select" type="button">Select marker</button>
@@ -101,21 +186,28 @@ button { cursor: pointer; }
 <label>Marker flags <input id="editor-flags" type="text" size="7"></label>
 <button id="editor-apply" type="button">Apply marker settings</button>
 </div>
+</section>
+<section class="editor-section">
+<h2>Outgoing path</h2>
+<p class="editor-intro">Select the source, then <strong>Shift-click</strong> a marker in either view to choose the
+destination, or enter its marker number. Click Add/update path to save the one-way connection from source
+to destination, or Remove path to delete it. Shift-click loads existing path flags or clears them for a new path;
+when entering a number manually, check the flags yourself. Paths are not movement-tested.</p>
 <div class="controls">
 <label>Destination # <input id="editor-destination" type="number" min="1" step="1"></label>
 <label>Path flags <input id="editor-path-flags" type="text" size="7"></label>
 <button id="editor-link" type="button">Add/update path</button>
 <button id="editor-unlink" type="button">Remove path</button>
 </div>
+</section>
 <p id="editor-status" role="status"></p>
+</div>
 </details>
-<p class="demo-only" id="route-summary"></p>
-<details class="demo-only"><summary>Player route colors</summary><div id="route-legend"></div></details>
-<details class="demo-only"><summary id="jump-summary"></summary><p id="jump-status"></p><ul id="jump-list"></ul></details>
-<details class="demo-only"><summary id="damage-summary">Self-damage</summary><p id="damage-status"></p><ul id="damage-list"></ul></details>
-</header>
+<div class="map-viewport" id="map-viewport">
 <canvas id="view3d"></canvas>
 <canvas id="map" hidden></canvas>
+</div>
+</main>
 <!-- __LICENSE__ -->
 <script>__THREE__</script>
 <script>
@@ -131,8 +223,10 @@ const selectedPaths = document.getElementById("selected-paths");
 let selectedWaypoint = null;
 let waypointChanged = () => {};
 let waypointSelected = () => {};
+let waypointDestinationSelected = () => {};
 let waypointPlacement = () => false;
 let waypointPlacementActive = false;
+let resize3d = () => {};
 for (const id of ["waypoint-control", "waypoint-path-control", "waypoint-selection-control", "waypoint-summary"]) {
   document.getElementById(id).hidden = !waypointData;
 }
@@ -160,6 +254,15 @@ function waypointDetail(marker) {
     (marker.paths.map(p => `${p.to}${p.flags ? ` [${p.flags}]` : ""}` +
       (p.angle_hint === undefined ? "" : ` angle ${p.angle_hint}`) +
       (p.rocket_jump ? ` rocket ${p.rocket_jump.join("/")}` : "")).join(", ") || "none");
+}
+function chooseWaypoint(marker, shiftKey) {
+  if (shiftKey) {
+    waypointDestinationSelected(marker);
+  } else {
+    selectedWaypoint = marker.index;
+    detail.textContent = waypointDetail(marker);
+    waypointSelected();
+  }
 }
 const jumps = data.report.rocket_jump_candidates || [];
 const floors = surfaces.filter(s => s.floor);
@@ -408,30 +511,38 @@ canvas.addEventListener("mousemove", e => {
     return c.position[2] >= low && c.position[2] <= high &&
            x >= left && x <= left+size*transform.scale && y >= top && y <= top+size*transform.scale;
   });
-  canvas.addEventListener("click", e => {
-    if (!showWaypoints.checked || !transform) return;
-    const rect = canvas.getBoundingClientRect(), x = e.clientX-rect.left, y = e.clientY-rect.top;
-    const visible = waypoints.filter(waypointVisible).map(marker => ({
-      marker, distance: Math.hypot(transform.px(marker.position[0])-x, transform.py(marker.position[1])-y)
-    })).filter(hit => hit.distance <= 10).sort((a, b) => a.distance-b.distance);
-    if (visible.length) {
-      selectedWaypoint = visible[0].marker.index;
-      detail.textContent = waypointDetail(visible[0].marker);
-      waypointSelected();
-      draw();
-    }
-  });
-  for (const control of [showWaypoints, showWaypointPaths, selectedPaths]) {
-    control.addEventListener("change", () => { if (!canvas.hidden) draw(); });
-  }
   detail.textContent = hits.length ? hits.map(c =>
     `Z ${c.index[2]*size}..${(c.index[2]+1)*size}: ${c.seconds.toFixed(2)} player-seconds, ` +
     `mean (${c.position.map(v => v.toFixed(1)).join(", ")}), ${c.samples} intervals`).join(" | ")
     : "Move the pointer over a cell for its coordinates and player-seconds.";
 });
+canvas.addEventListener("click", e => {
+  if (!showWaypoints.checked || !transform) return;
+  const rect = canvas.getBoundingClientRect(), x = e.clientX-rect.left, y = e.clientY-rect.top;
+  const visible = waypoints.filter(waypointVisible).map(marker => ({
+    marker, distance: Math.hypot(transform.px(marker.position[0])-x, transform.py(marker.position[1])-y)
+  })).filter(hit => hit.distance <= 10).sort((a, b) => a.distance-b.distance);
+  if (visible.length) {
+    chooseWaypoint(visible[0].marker, e.shiftKey);
+    draw();
+  }
+});
+for (const control of [showWaypoints, showWaypointPaths, selectedPaths]) {
+  control.addEventListener("change", () => { if (!canvas.hidden) draw(); });
+}
 minInput.addEventListener("input", () => { updateRouteSummary(); if (!canvas.hidden) draw(); });
 maxInput.addEventListener("input", () => { updateRouteSummary(); if (!canvas.hidden) draw(); });
 window.addEventListener("resize", () => { if (!canvas.hidden) draw(); });
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => {
+    if (!canvas.hidden) draw();
+    resize3d();
+  }).observe(document.getElementById("map-viewport"));
+} else {
+  document.getElementById("editor").addEventListener("toggle", () => {
+    requestAnimationFrame(() => { if (!canvas.hidden) draw(); resize3d(); });
+  });
+}
 </script>
 <script>__EDITOR__</script>
 <script>__VIEWER__</script>

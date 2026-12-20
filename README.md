@@ -130,11 +130,16 @@ displays the stored graph, not a guarantee that a bot can traverse it.
 
 #### Editing waypoints
 
-Open **Waypoint editor** in a newly generated visualization. Select a marker
+Open **Waypoint editor** in the left sidebar of a newly generated visualization.
+The sidebar scrolls independently; select its heading to collapse it. Select a marker
 in either view, then add a custom marker using coordinates or **Place on 3D
 floor**, move or delete a custom marker, edit its zone, goal or marker flags,
-or add/remove a directed path to another marker number. Use **Undo** to
-reverse edits. Entity markers cannot be moved or deleted because KTX assigns
+or add/remove a directed path to another marker number. To select a path
+destination visually, select the source marker, then **Shift-click** the
+destination in either view, or enter its number manually; choose **Add/update
+path** or **Remove path**. Shift-click loads existing path flags, or clears
+them for a new connection. Check the flags yourself when entering a number
+manually. Use **Undo** to reverse edits. Entity markers cannot be moved or deleted because KTX assigns
 their indices from the map. Deleting a custom marker also removes incoming
 paths and renumbers later custom markers and references.
 

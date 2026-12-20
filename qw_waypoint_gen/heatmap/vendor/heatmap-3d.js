@@ -240,6 +240,7 @@
     camera.updateProjectionMatrix();
     render();
   }
+  resize3d = resize;
   function selectView(is3d) {
     view.hidden = !is3d;
     canvas.hidden = is3d;
@@ -300,19 +301,25 @@
       const mouse = new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1);
       const ray = new THREE.Raycaster();
       ray.setFromCamera(mouse, camera);
+      const waypointHit = showWaypoints.checked ? ray.intersectObject(waypointPoints)[0] : null;
+      if (e.shiftKey) {
+        if (waypointHit && waypointHit.instanceId !== undefined) {
+          chooseWaypoint(visibleWaypoints[waypointHit.instanceId], true);
+          updateWaypoints();
+        }
+        drag = null;
+        return;
+      }
       const floorHit = waypointPlacementActive ? ray.intersectObject(world).find(hit => floorTriangles[hit.faceIndex] &&
         hit.point.z + 24 >= Number(minInput.value) && hit.point.z + 24 <= Number(maxInput.value)) : null;
       if (waypointPlacementActive && waypointPlacement(floorHit ? floorHit.point : null)) {
         drag = null;
         return;
       }
-      const waypointHit = showWaypoints.checked ? ray.intersectObject(waypointPoints)[0] : null;
       const hit = heat.visible ? ray.intersectObject(heat)[0] : null;
       if (waypointHit && waypointHit.instanceId !== undefined) {
         const marker = visibleWaypoints[waypointHit.instanceId];
-        selectedWaypoint = marker.index;
-        detail.textContent = waypointDetail(marker);
-        waypointSelected();
+        chooseWaypoint(marker, false);
         updateWaypoints();
       } else if (hit && hit.instanceId !== undefined) {
         const c = visibleCells[hit.instanceId];

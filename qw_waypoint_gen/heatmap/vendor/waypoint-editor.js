@@ -7,6 +7,7 @@
   panel.hidden = false;
   const history = [];
   let placing = false;
+  let destinationSource = null;
   const markerFlags = "u6btefn", pathFlags = "w6rjva";
   function status(message) { el("status").textContent = message; }
   function fail(message) { throw new Error(message); }
@@ -58,6 +59,11 @@
   }
   waypointSelected = () => {
     const marker = waypointByIndex.get(selectedWaypoint);
+    if (destinationSource !== selectedWaypoint) {
+      el("destination").value = "";
+      el("path-flags").value = "";
+      destinationSource = selectedWaypoint;
+    }
     if (!marker) return;
     el("select-index").value = marker.index;
     [el("x").value, el("y").value, el("z").value] = marker.position.map(String);
@@ -65,6 +71,23 @@
     el("goal").value = marker.goal;
     el("flags").value = marker.flags;
     detail.textContent = waypointDetail(marker);
+  };
+  waypointDestinationSelected = marker => {
+    panel.open = true;
+    const source = waypointByIndex.get(selectedWaypoint);
+    if (!source) {
+      status("Select a source marker before Shift-clicking a destination.");
+      return;
+    }
+    if (marker.index === source.index) {
+      status("Choose a different destination; a marker cannot link to itself.");
+      return;
+    }
+    const path = source.paths.find(p => p.to === marker.index);
+    el("destination").value = marker.index;
+    el("path-flags").value = path ? path.flags : "";
+    status(`Destination ${marker.index} selected for marker ${source.index}. ` +
+      (path ? "Existing path flags loaded. " : "") + "Click Add/update path or Remove path.");
   };
   el("select").addEventListener("click", () => safe(() => {
     selectedWaypoint = integer("select-index", 1, waypoints.length);
@@ -101,6 +124,8 @@
       if (other.index > index) other.index--;
     }
     selectedWaypoint = null;
+    el("destination").value = "";
+    el("path-flags").value = "";
     detail.textContent = "Marker deleted.";
     refresh();
     status("Marker deleted; incoming paths removed and later custom markers renumbered.");
@@ -108,6 +133,8 @@
   el("undo").addEventListener("click", () => safe(() => {
     if (!history.length) fail("Nothing to undo.");
     const previous = JSON.parse(history.pop());
+    el("destination").value = "";
+    el("path-flags").value = "";
     waypoints.splice(0, waypoints.length, ...previous.markers);
     selectedWaypoint = previous.selected;
     refresh();
