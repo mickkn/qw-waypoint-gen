@@ -80,17 +80,17 @@ the remaining maps continue.
 
 Options:
 
-| Option            | Default | Meaning                                                                                          |
-|-------------------|---------|--------------------------------------------------------------------------------------------------|
-| `--format`        | `ktx`   | `ktx` (`<map>.bot`) or `frogbot` (`map_<map>.qc`)                                                |
-| `--grid`          | 128     | Floor sampling grid spacing (map units)                                                          |
-| `--link-distance` | 400     | Maximum straight-line path link distance                                                         |
-| `--max-fall`      | ~264    | Maximum fall height allowed on paths                                                             |
-| `--rocket-jumps`  | off     | Experimental: add rocket jumps to unreachable items and shortcuts to valuable ones (`ktx` or `frogbot`) |
-| `--heatmap`       | none    | Generate only: experimental demo-guided custom marker placement from an `analyze-demo` JSON report |
-| `--demo-rocket-jumps` | none | Generate only, KTX: simulate likely rocket-jump routes from an `analyze-demo` JSON report |
-| `--center-markers` | off | Experimental: center custom markers in constrained walkable space |
-| `--workers`       | 0       | Batch only: process count; 0 = automatic, 1 = sequential                                         |
+| Option                | Default | Meaning                                                                                                 |
+|-----------------------|---------|---------------------------------------------------------------------------------------------------------|
+| `--format`            | `ktx`   | `ktx` (`<map>.bot`) or `frogbot` (`map_<map>.qc`)                                                       |
+| `--grid`              | 128     | Floor sampling grid spacing (map units)                                                                 |
+| `--link-distance`     | 400     | Maximum straight-line path link distance                                                                |
+| `--max-fall`          | ~264    | Maximum fall height allowed on paths                                                                    |
+| `--rocket-jumps`      | off     | Experimental: add rocket jumps to unreachable items and shortcuts to valuable ones (`ktx` or `frogbot`) |
+| `--heatmap`           | none    | Generate only: experimental demo-guided custom marker placement from an `analyze-demo` JSON report      |
+| `--demo-rocket-jumps` | none    | Generate only, KTX: simulate likely rocket-jump routes from an `analyze-demo` JSON report               |
+| `--center-markers`    | off     | Experimental: center custom markers in constrained walkable space                                       |
+| `--workers`           | 0       | Batch only: process count; 0 = automatic, 1 = sequential                                                |
 
 `generate` prints a JSON summary (marker/path/zone/goal counts, unreachable items,
 constraint violations) and exits nonzero if any hard engine limit is violated.
@@ -188,6 +188,32 @@ collision-tested or bot-movement-tested. Use the same BSP/entity setup as the
 server, check difficult routes in game, and keep a backup of the original file.
 Regenerate older visualization HTML files to get the editor.
 
+### Converting waypoint formats
+
+Convert a KTX `.bot` to Frogbot `.qc`, or a Frogbot `.qc` to KTX `.bot`,
+using the matching BSP to reconstruct entity-marker numbering:
+
+```powershell
+qw-wpgen convert maps\dm4.bsp dm4.bot --out map_dm4.qc
+qw-wpgen convert maps\dm4.bsp map_dm4.qc --out dm4.converted.bot
+```
+
+Without `--out`, the output is `map_<map>.qc` or `<map>.bot` in the current
+directory. Existing files are protected unless `--overwrite` is supplied;
+inputs are never overwritten.
+
+The formats cannot represent every setting in each other. Conversion stops and
+lists any settings it would lose, including unsupported commands, incompatible
+flags, KTX view offsets and angle hints, conflicting per-path rocket aims, and
+Frogbot-only bits. After reviewing those warnings, add `--allow-lossy` to
+convert anyway; warnings are also printed with the output. Routes exceeding
+the target's marker limit or KTX's 32-marker zone limit cannot be converted,
+even with `--allow-lossy`.
+Entity numbering can differ with server mods, external entity files and runtime
+changes; inspect and test converted routes in the target game before using them.
+Rocket-jump behavior also differs between engines; Frogbot only uses custom
+rocket-jump angles at skill 5 or higher.
+
 ### Docker web editor
 
 The browser editor can list BSPs from a mounted maps directory, generate KTX
@@ -217,6 +243,11 @@ need their corresponding BSP to resolve entity marker numbering. The web
 service has no authentication, so expose it only on a trusted network.
 Collapse **Map and waypoint tools** and **View controls** to give the editor
 and map more room; reopen either section to change its settings.
+To convert a saved route, select its matching map, choose the file under
+**Convert a route**, and select **Convert and download**. If settings cannot be
+represented, the browser lists them and asks for confirmation before producing
+a lossy conversion. This converts the uploaded file, not unsaved editor changes;
+export those changes first.
 
 To run without Docker, install the package and set the maps directory:
 

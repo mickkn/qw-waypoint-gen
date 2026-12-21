@@ -51,6 +51,7 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
     _, markers = _entity_waypoints(bsp_path)
 
     commands: list[tuple[int, list[str]]] = []
+    ignored: set[str] = set()
     for line_number, line in enumerate(bot_path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = line.split("//", 1)[0].strip()
         if not line:
@@ -72,6 +73,8 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
             if not all(math.isfinite(value) for value in position):
                 raise BotFileError(f"line {line_number}: marker coordinates must be finite")
             rounded = [math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5) for value in position]
+            if position != rounded:
+                ignored.add(f"line {line_number}: fractional marker coordinates rounded")
             markers.append({
                 "index": len(markers) + 1, "position": rounded, "classname": "marker",
                 "custom": True, "zone": 0, "goal": 0, "flags": "", "paths": [],
@@ -79,7 +82,6 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
             })
 
     paths: dict[tuple[int, int], dict[str, Any]] = {}
-    ignored: set[str] = set()
     death_height: int | None = None
     for line_number, tokens in commands:
         command = tokens[0].lower()
@@ -109,7 +111,12 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
             if command in ("setzone", "setgoal"):
                 marker[command[3:]] = int(tokens[2])
             elif command == "setmarkerflag":
-                marker["flags"] = "".join(dict.fromkeys(c for c in tokens[2] if c in "u6btefn"))
+                unknown = set(tokens[2]) - set("u6btefn") if tokens[2] != "(none)" else set()
+                if unknown:
+                    ignored.add(f"unknown marker flags {''.join(sorted(unknown))} on marker {index}")
+                marker["flags"] = (
+                    "" if tokens[2] == "(none)" else "".join(dict.fromkeys(c for c in tokens[2] if c in "u6btefn"))
+                )
             elif command == "setmarkerpath":
                 slot, dest = int(tokens[2]), int(tokens[3])
                 if not 0 <= slot < 8 or not 1 <= dest <= len(markers):
@@ -121,6 +128,9 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
                 if not 0 <= slot < 8:
                     raise ValueError(f"invalid path slot {slot}")
                 path = paths.setdefault((index, slot), {"slot": slot, "flags": ""})
+                unknown = set(tokens[3]) - set("w6rjva") if tokens[3] != "(none)" else set()
+                if unknown:
+                    ignored.add(f"unknown path flags {''.join(sorted(unknown))} on {index}:{slot}")
                 path["flags"] = "".join(dict.fromkeys(c for c in tokens[3] if c in "w6rjva"))
                 if "r" in tokens[3]:
                     path["rocket_jump"] = [78.25, -1.0, path.get("rocket_jump", [0, 0, 0])[2]]
@@ -188,6 +198,8 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
     custom_positions: list[list[int]] = []
     assignments: list[tuple[int, str, re.Match[str]]] = []
     ignored: set[str] = set()
+    if (body_source[:body_match.start()] + body_source[body_match.end():]).strip():
+        ignored.add("unsupported QC content outside the waypoint function")
     pattern = re.compile(
         r"(?P<custom_start>custom_marker_start\s*=\s*(?P<custom_start_value>\d+))"
         r"|(?P<custom>N\(\s*(?P<n_x>-?\d+)\s*,\s*(?P<n_y>-?\d+)\s*,\s*(?P<n_z>-?\d+)\s*\))"
@@ -219,7 +231,10 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
         raise BotFileError(
             f"custom_marker_start is {custom_start}, but the BSP provides {len(markers)} Frogbot entity markers"
         )
+    if custom_positions and custom_start is None:
+        ignored.add("missing custom_marker_start for custom markers")
     if marker_positions:
+        entity_count = len(markers)
         highest = max(marker_positions)
         if sorted(marker_positions) != list(range(1, highest + 1)):
             raise BotFileError("MarkerInfo indices are not contiguous starting at 1")
@@ -232,7 +247,8 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
             marker = markers[index - 1] if index <= len(markers) else None
             if marker is None:
                 marker = {
-                    "index": index, "position": position, "classname": classname, "custom": True,
+                    "index": index, "position": custom_positions[index - entity_count - 1],
+                    "classname": classname, "custom": True,
                     "zone": 0, "goal": 0, "flags": "", "paths": [], "position_estimated": False,
                     "type_bits": 0,
                 }
@@ -284,7 +300,10 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
             path["flags"] = "".join(letter for bit, letter in _PATH_FLAG_BITS if bits & bit)
         elif kind == "angles":
             index = int(groups["angle_index"])
-            marker_angles[index] = [float(groups["pitch"]), float(groups["yaw"])]
+            angles = [float(groups["pitch"]), float(groups["yaw"])]
+            if not all(math.isfinite(value) for value in angles):
+                raise BotFileError(f"rocket-jump angles for marker {index} must be finite")
+            marker_angles[index] = angles
 
     for (index, _), path in sorted(paths.items()):
         if not 1 <= index <= len(markers):

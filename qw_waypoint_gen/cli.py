@@ -21,15 +21,13 @@ import typer
 
 from qw_waypoint_gen.exporters.frogbot_qc import write_frogbot_qc
 from qw_waypoint_gen.exporters.ktx_bot import write_ktx_bot
-from qw_waypoint_gen.generator import GenerationResult
-from qw_waypoint_gen.generator import GenerationSettings
-from qw_waypoint_gen.generator import generate_waypoints
+from qw_waypoint_gen.generator import GenerationResult, GenerationSettings, generate_waypoints
 from qw_waypoint_gen.heatmap.analysis import DemoAnalysisError, analyze_demos, map_surfaces
 from qw_waypoint_gen.heatmap.preferences import HeatmapError
 from qw_waypoint_gen.heatmap.viewer import render_heatmap
 from qw_waypoint_gen.nav.bot_file import BotFileError, load_waypoint_file
-from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS
-from qw_waypoint_gen.nav.markers import KTX_MAX_MARKERS
+from qw_waypoint_gen.nav.conversion import ConversionError, convert_waypoints
+from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS, KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.zones import ZoneAssignmentError
 from qw_waypoint_gen.parsers.bsp_parser import BspParseError
 from qw_waypoint_gen.sim.movement import SAFE_FALL_HEIGHT
@@ -241,6 +239,39 @@ def visualize_bot(
     for name in waypoints["ignored_commands"]:
         typer.echo(f"Warning: unsupported bot command {name}", err=True)
     typer.echo(json.dumps({"markers": len(waypoints["markers"]), "output": str(target)}, indent=2))
+
+
+@app.command("convert")
+def convert(
+    bsp_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Matching map BSP."),
+    route_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Input .bot or .qc."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Output file path."),
+    allow_lossy: bool = typer.Option(False, "--allow-lossy", help="Allow conversion that discards settings."),
+    overwrite: bool = typer.Option(False, "--overwrite", help="Replace an existing output file."),
+) -> None:
+    """Convert between KTX .bot and Frogbot .qc using the matching BSP."""
+    suffix = route_file.suffix.lower()
+    if suffix not in (".bot", ".qc"):
+        raise typer.BadParameter("Input must be a .bot or .qc file", param_hint="route_file")
+    fmt = OutputFormat.FROGBOT if suffix == ".bot" else OutputFormat.KTX
+    target = out or Path(default_output_name(bsp_file.stem.lower(), fmt))
+    expected_suffix = ".qc" if fmt == OutputFormat.FROGBOT else ".bot"
+    if target.suffix.lower() != expected_suffix:
+        raise typer.BadParameter(f"Output must use the {expected_suffix} extension", param_hint="--out")
+    if target.resolve() in {bsp_file.resolve(), route_file.resolve()}:
+        raise typer.BadParameter("Output must not overwrite an input file", param_hint="--out")
+    if target.exists() and not overwrite:
+        raise typer.BadParameter("Output already exists; use --overwrite to replace it", param_hint="--out")
+    try:
+        data = load_waypoint_file(bsp_file, route_file)
+        text, warnings = convert_waypoints(data, bsp_file.stem, fmt.value, allow_lossy=allow_lossy)
+        target.write_text(text, encoding="utf-8", newline="\n")
+    except (ConversionError, BspParseError, BotFileError, OSError, UnicodeError) as exc:
+        typer.echo(f"Conversion failed: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for warning in warnings:
+        typer.echo(f"Warning: {warning}", err=True)
+    typer.echo(json.dumps({"output": str(target), "warnings": warnings}, indent=2))
 
 
 @app.command("batch")

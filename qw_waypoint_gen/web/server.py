@@ -19,6 +19,7 @@ from qw_waypoint_gen.generator import GenerationSettings, generate_waypoints
 from qw_waypoint_gen.heatmap.analysis import map_surfaces
 from qw_waypoint_gen.heatmap.viewer import render_heatmap
 from qw_waypoint_gen.nav.bot_file import BotFileError, load_waypoint_file
+from qw_waypoint_gen.nav.conversion import ConversionLoss, convert_waypoints
 from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS, KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.zones import ZoneAssignmentError
 from qw_waypoint_gen.parsers.bsp_parser import BspParseError
@@ -66,8 +67,12 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
                 self._generate(body)
             elif route == "/api/visualize":
                 self._visualize(body)
+            elif route == "/api/convert":
+                self._convert(body)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+        except ConversionLoss as exc:
+            self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc), "warnings": exc.warnings})
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError, TypeError) as exc:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except (BspParseError, BotFileError, ZoneAssignmentError, OSError) as exc:
@@ -172,6 +177,17 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
     def _visualize(self, body: bytes) -> None:
         data = self._json_request(body)
         bsp_path = self._map_path(data.get("map"))
+        waypoints = self._load_upload(data, bsp_path)
+        report = {
+            "map": bsp_path.stem.lower(),
+            "cell_size": 64,
+            "cells": [],
+            "waypoints": waypoints,
+            "waypoint_only": True,
+        }
+        self._html(report, bsp_path)
+
+    def _load_upload(self, data: dict[str, Any], bsp_path: Path) -> dict[str, Any]:
         filename = data.get("filename")
         contents = data.get("contents")
         if not isinstance(filename, str) or Path(filename.replace("\\", "/")).name != filename:
@@ -187,15 +203,18 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
         with tempfile.TemporaryDirectory(prefix="qw-waypoint-upload-") as temp_dir:
             route_path = Path(temp_dir) / f"upload{suffix}"
             route_path.write_bytes(encoded)
-            waypoints = load_waypoint_file(bsp_path, route_path)
-        report = {
-            "map": bsp_path.stem.lower(),
-            "cell_size": 64,
-            "cells": [],
-            "waypoints": waypoints,
-            "waypoint_only": True,
-        }
-        self._html(report, bsp_path)
+            return load_waypoint_file(bsp_path, route_path)
+
+    def _convert(self, body: bytes) -> None:
+        data = self._json_request(body)
+        bsp_path = self._map_path(data.get("map"))
+        waypoints = self._load_upload(data, bsp_path)
+        target = "frogbot" if waypoints["format"] == "ktx" else "ktx"
+        text, warnings = convert_waypoints(
+            waypoints, bsp_path.stem, target, allow_lossy=self._boolean(data, "allow_lossy", False)
+        )
+        filename = f"map_{bsp_path.stem.lower()}.qc" if target == "frogbot" else f"{bsp_path.stem.lower()}.bot"
+        self._json(HTTPStatus.OK, {"filename": filename, "contents": text, "warnings": warnings})
 
     def _html(self, report: dict[str, Any], bsp_path: Path) -> None:
         html = render_heatmap(report, map_surfaces(bsp_path))

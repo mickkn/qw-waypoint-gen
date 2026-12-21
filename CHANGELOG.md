@@ -4,10 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-21
 
 ### Added
 
+- **Waypoint conversion**: convert between KTX `.bot` and Frogbot `.qc` using
+  `qw-wpgen convert` or the web editor. The matching BSP is required; settings
+  that cannot be represented are reported and require explicit approval before
+  a lossy conversion. Target marker limits are enforced.
 - **Docker web editor**: browse BSP maps from a mounted directory, generate KTX
   `.bot` or Frogbot `.qc` waypoint routes, and upload existing routes for
   visualization and editing in the browser. The maps volume is read-only;
@@ -91,5 +95,5 @@ BSP29 maps.
   `--overwrite` is given. Both print a JSON summary, and `generate` exits nonzero when an
   engine limit is violated.
 
-[Unreleased]: https://github.com/mickkn/qw-waypoint-gen/compare/v1.0.0...HEAD
+[1.1.0]: https://github.com/mickkn/qw-waypoint-gen/releases/tag/v1.1.0
 [1.0.0]: https://github.com/mickkn/qw-waypoint-gen/releases/tag/v1.0.0

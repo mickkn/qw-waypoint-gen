@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuakeWorld Waypoint Workshop</title>
+<style>
+:root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #0e141c; color: #e5edf5; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+header, .map-tools { padding: 14px 20px; background: #151f2b; border-bottom: 1px solid #334455; }
+h1 { margin: 0; font-size: 20px; }
+.map-tools > summary { cursor: pointer; font-weight: 600; }
+.map-tools[open] > summary { margin-bottom: 12px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+label { display: grid; gap: 4px; color: #b9c9d8; font-size: 12px; }
+select, input, button { font: inherit; color: inherit; background: #101923; border: 1px solid #3b5063; border-radius: 6px; padding: 8px 10px; }
+button { cursor: pointer; background: #214456; border-color: #3e7188; font-weight: 600; }
+button:hover { background: #2c5b70; }
+button:disabled { opacity: .55; cursor: wait; }
+input[type="checkbox"] { accent-color: #63d4df; }
+.check { display: flex; align-items: center; min-height: 38px; gap: 7px; }
+#status { flex: 1 1 100%; min-height: 1.5em; color: #a9bac9; }
+#status.error { color: #ff9a8d; }
+main { min-height: 0; }
+iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px; background: #0e141c; }
+.hint { color: #91a4b5; font-size: 12px; max-width: 280px; }
+@media (max-width: 650px) {
+  .toolbar { align-items: stretch; }
+  .toolbar > * { flex: 1 1 100%; }
+  .check { flex: 1 1 45%; }
+}
+</style>
+</head>
+<body>
+<header><h1>QuakeWorld Waypoint Workshop</h1></header>
+<details class="map-tools" open>
+<summary>Map and waypoint tools</summary>
+<section class="toolbar" aria-label="Waypoint tools">
+  <label>Map
+    <select id="map"><option value="">Loading maps…</option></select>
+  </label>
+  <label>Output format
+    <select id="format"><option value="ktx">KTX (.bot)</option><option value="frogbot">Frogbot (.qc)</option></select>
+  </label>
+  <label>Grid spacing
+    <input id="grid" type="number" min="16" max="1024" step="16" value="128">
+  </label>
+  <label>Link distance
+    <input id="link-distance" type="number" min="64" max="2048" step="16" value="400">
+  </label>
+  <label class="check"><input id="rocket-jumps" type="checkbox" checked> Rocket jumps</label>
+  <label class="check"><input id="center-markers" type="checkbox"> Center markers</label>
+  <button id="generate" type="button">Generate waypoints</button>
+  <label>Or upload a route
+    <input id="route" type="file" accept=".bot,.qc">
+  </label>
+  <label>Convert a route (.bot ↔ .qc)
+    <input id="convert-route" type="file" accept=".bot,.qc">
+  </label>
+  <button id="convert" type="button">Convert and download</button>
+  <span class="hint">Generated and edited routes download to your browser; the mounted maps folder is never modified.</span>
+  <div id="status" role="status">Choose a map, then generate waypoints or upload a .bot/.qc route to edit.</div>
+</section>
+</details>
+<main><iframe id="workspace" title="Waypoint map viewer and editor" sandbox="allow-scripts allow-downloads"></iframe></main>
+<script>
+"use strict";
+const mapSelect = document.getElementById("map");
+const routeInput = document.getElementById("route");
+const frame = document.getElementById("workspace");
+const status = document.getElementById("status");
+let currentUrl = null;
+function setStatus(message, failed = false) {
+  status.textContent = message;
+  status.classList.toggle("error", failed);
+}
+async function responsePage(response) {
+  const type = response.headers.get("Content-Type") || "";
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    if (type.includes("application/json")) {
+      const body = await response.json();
+      if (body.error) message = body.error;
+    } else if (type.includes("text/plain")) message = await response.text();
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  if (currentUrl) URL.revokeObjectURL(currentUrl);
+  currentUrl = URL.createObjectURL(blob);
+  frame.src = currentUrl;
+  setStatus("Ready. Use the editor panel in the map view; export downloads a new route file.");
+}
+async function loadMaps() {
+  try {
+    const response = await fetch("/api/maps");
+    if (!response.ok) throw new Error(`Could not list mounted BSP maps (${response.status})`);
+    const {maps} = await response.json();
+    mapSelect.replaceChildren(new Option(maps.length ? "Choose a map…" : "No BSP maps found", ""));
+    for (const map of maps) mapSelect.add(new Option(map.label, map.id));
+    if (!maps.length) setStatus("No .bsp files found in the mounted maps directory.", true);
+    else setStatus(`${maps.length} BSP map${maps.length === 1 ? "" : "s"} available.`);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+document.getElementById("generate").addEventListener("click", async event => {
+  if (!mapSelect.value) return setStatus("Choose a map first.", true);
+  const button = event.currentTarget;
+  button.disabled = true;
+  setStatus("Generating waypoints… larger maps may take a little while.");
+  try {
+    const response = await fetch("/api/generate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        map: mapSelect.value,
+        format: document.getElementById("format").value,
+        rocket_jumps: document.getElementById("rocket-jumps").checked,
+        center_markers: document.getElementById("center-markers").checked,
+        grid: Number(document.getElementById("grid").value),
+        link_distance: Number(document.getElementById("link-distance").value),
+      }),
+    });
+    await responsePage(response);
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+routeInput.addEventListener("change", async () => {
+  const file = routeInput.files[0];
+  if (!file) return;
+  if (!mapSelect.value) {
+    setStatus("Choose the BSP map that matches the uploaded route.", true);
+    routeInput.value = "";
+    return;
+  }
+  setStatus(`Loading ${file.name}…`);
+  try {
+    const response = await fetch("/api/visualize", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({map: mapSelect.value, filename: file.name, contents: await file.text()}),
+    });
+    await responsePage(response);
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    routeInput.value = "";
+  }
+});
+document.getElementById("convert").addEventListener("click", async event => {
+  const file = document.getElementById("convert-route").files[0];
+  if (!mapSelect.value) return setStatus("Choose the BSP map that matches the route.", true);
+  if (!file) return setStatus("Choose a .bot or .qc file to convert.", true);
+  const button = event.currentTarget;
+  button.disabled = true;
+  setStatus(`Converting ${file.name}…`);
+  try {
+    const request = {map: mapSelect.value, filename: file.name, contents: await file.text()};
+    async function convert() {
+      const response = await fetch("/api/convert", {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(request),
+      });
+      return {response, result: await response.json()};
+    }
+    let {response, result} = await convert();
+    if (response.status === 422 && result.warnings) {
+      if (!window.confirm(`${result.error}\n\nConvert anyway?`)) {
+        setStatus("Conversion cancelled; the original route was not changed.");
+        return;
+      }
+      request.allow_lossy = true;
+      ({response, result} = await convert());
+    }
+    if (!response.ok) throw new Error(result.error || `Conversion failed (${response.status})`);
+    const url = URL.createObjectURL(new Blob([result.contents], {type: "text/plain;charset=utf-8"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = result.filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatus(result.warnings.length ? `Converted with warnings: ${result.warnings.join("; ")}` :
+      `Converted ${file.name} to ${result.filename}.`);
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+loadMaps();
+</script>
+</body>
+</html>

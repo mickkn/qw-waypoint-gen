@@ -52,6 +52,8 @@ def test_web_lists_maps_and_serves_editor(web_server) -> None:
     assert b'<details class="map-tools" open>' in body
     assert b"<summary>Map and waypoint tools</summary>" in body
     assert b'<input id="rocket-jumps" type="checkbox" checked>' in body
+    assert b'id="convert-route"' in body
+    assert b'id="convert"' in body
 
     status, _, body = _request(server, "GET", "/api/maps")
     assert status == 200
@@ -131,3 +133,23 @@ def test_upload_qc_and_reject_invalid_map_or_filename(web_server) -> None:
     )
     assert status == 400
     assert "plain .bot or .qc" in json.loads(body)["error"]
+
+
+def test_convert_uploaded_routes_with_loss_confirmation(web_server) -> None:
+    server, maps = web_server
+    payload = {"map": "testmap.bsp", "filename": "testmap.bot", "contents": "SetMapDeathHeight -500\n"}
+    status, _, body = _request(server, "POST", "/api/convert", payload)
+    assert status == 422
+    assert "death height" in json.loads(body)["warnings"][0]
+    status, _, body = _request(server, "POST", "/api/convert", {**payload, "allow_lossy": True})
+    result = json.loads(body)
+    assert status == 200
+    assert result["filename"] == "map_testmap.qc"
+    assert "custom_marker_start=3;" in result["contents"]
+    assert result["warnings"]
+    status, _, body = _request(server, "POST", "/api/convert", {
+        "map": "testmap.bsp", "filename": result["filename"], "contents": result["contents"],
+    })
+    assert status == 200
+    assert json.loads(body)["filename"] == "testmap.bot"
+    assert list(maps.iterdir()) == [maps / "testmap.bsp"]
