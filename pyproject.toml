@@ -16,6 +16,7 @@ qw-wpgen = "qw_waypoint_gen.cli:app"
 
 [tool.setuptools.package-data]
 "qw_waypoint_gen.heatmap" = ["vendor/*.js", "vendor/*.txt"]
+"qw_waypoint_gen.web" = ["index.html"]
 
 [tool.setuptools.packages.find]
 include = ["qw_waypoint_gen*"]

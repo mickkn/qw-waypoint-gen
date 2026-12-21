@@ -55,6 +55,7 @@ h1 { margin: 0 0 8px; font-size: 20px; font-weight: 650; letter-spacing: .01em; 
 p { margin: 8px 0; color: var(--muted); }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .viewer-controls { padding: 10px; border: 1px solid #304252; border-radius: 10px; background: #0f1923a8; }
+.view-options[open] > summary { margin-bottom: 8px; }
 label { display: inline-flex; gap: 7px; align-items: center; color: #c4d2de; font-size: 13px; }
 .viewer-controls label { padding: 3px 5px; }
 button, input, select { font: inherit; }
@@ -130,6 +131,8 @@ header > details.demo-only { margin-top: 6px; }
 <header>
 <h1>__TITLE__ - __VIEW_TITLE__</h1>
 <p class="demo-only">Alive-player time, not necessarily journeys. Brighter means more time; airborne positions are included.</p>
+<details class="view-options" id="view-options" open>
+<summary>View controls</summary>
 <div class="controls viewer-controls">
 <button id="mode3d" type="button" aria-pressed="true">3D view</button>
 <button id="mode2d" type="button" aria-pressed="false">Top-down view</button>
@@ -153,6 +156,7 @@ header > details.demo-only { margin-top: 6px; }
 <span class="demo-only">Low <span style="color:#36a9ff">&#9632;</span>
 <span style="color:#ffdc38">&#9632;</span> <span style="color:#ff4e21">&#9632;</span> High</span>
 </div>
+</details>
 <p id="detail">3D: drag to orbit, right-drag to pan, scroll to zoom, click a point for details.</p>
 <p id="waypoint-summary" hidden></p>
 <p class="demo-only" id="route-summary"></p>
@@ -563,9 +567,11 @@ if (typeof ResizeObserver !== "undefined") {
     resize3d();
   }).observe(document.getElementById("map-viewport"));
 } else {
-  document.getElementById("editor").addEventListener("toggle", () => {
-    requestAnimationFrame(() => { if (!canvas.hidden) draw(); resize3d(); });
-  });
+  for (const id of ["editor", "view-options"]) {
+    document.getElementById(id).addEventListener("toggle", () => {
+      requestAnimationFrame(() => { if (!canvas.hidden) draw(); resize3d(); });
+    });
+  }
 }
 </script>
 <script>__EDITOR__</script>

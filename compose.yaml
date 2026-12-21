@@ -1,0 +1,8 @@
+services:
+  waypoint-editor:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - "${MAPS_DIR:-../quakeworld-ktx/data/id1/maps}:/maps:ro"
+    restart: unless-stopped

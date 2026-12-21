@@ -188,6 +188,43 @@ collision-tested or bot-movement-tested. Use the same BSP/entity setup as the
 server, check difficult routes in game, and keep a backup of the original file.
 Regenerate older visualization HTML files to get the editor.
 
+### Docker web editor
+
+The browser editor can list BSPs from a mounted maps directory, generate KTX
+`.bot` or Frogbot `.qc` routes, and upload an existing `.bot`/`.qc` file for
+editing against its matching BSP. The map volume is mounted read-only. Generated
+and edited routes are downloaded by the browser and are not written back to the
+container or the maps folder.
+
+With Docker Compose, place maps under `.\maps` and run:
+
+```powershell
+docker compose up --build
+```
+
+Open <http://localhost:8080>. To use a different maps directory, set
+`MAPS_DIR` before starting Compose, for example:
+
+```powershell
+$env:MAPS_DIR = "D:\Quake\id1\maps"
+docker compose up --build
+```
+
+The service lists `.bsp` files recursively. Rocket jumps are enabled by default
+in the web editor for both formats; uncheck **Rocket jumps** to disable them.
+Select the matching map before generating or uploading a route; `.qc` routes
+need their corresponding BSP to resolve entity marker numbering. The web
+service has no authentication, so expose it only on a trusted network.
+Collapse **Map and waypoint tools** and **View controls** to give the editor
+and map more room; reopen either section to change its settings.
+
+To run without Docker, install the package and set the maps directory:
+
+```powershell
+$env:WAYPOINT_MAPS_DIR = "D:\Quake\id1\maps"
+python -m qw_waypoint_gen.web
+```
+
 ### Demo heatmaps
 
 `analyze-demo` analyzes one or more MVD recordings of the same map and creates a

@@ -8,6 +8,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- **Docker web editor**: browse BSP maps from a mounted directory, generate KTX
+  `.bot` or Frogbot `.qc` waypoint routes, and upload existing routes for
+  visualization and editing in the browser. The maps volume is read-only;
+  generated and edited routes download through the browser. Rocket jumps are
+  enabled by default and can be disabled. Added a Dockerfile,
+  Compose configuration, and `python -m qw_waypoint_gen.web` entry point.
+- **Collapsible controls**: hide the web editor's map tools and the viewer's
+  view controls independently to give the editor and map more room.
 - **Waypoint viewer**: `qw-wpgen visualize-bot` displays KTX `.bot` markers and
   directed paths on a matching BSP in a self-contained, offline 3D view, with a
   top-down fallback, marker details, path and height filters, and selection.

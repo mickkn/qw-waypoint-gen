@@ -277,6 +277,9 @@ def test_html_bundles_viewer_and_library() -> None:
     html = render_heatmap({"map": "test", "cells": [], "cell_size": 64}, [])
     assert "THREE.WebGLRenderer" in html
     assert "The MIT License" in html
+    assert '<details class="view-options" id="view-options" open>' in html
+    assert "<summary>View controls</summary>" in html
+    assert '["editor", "view-options"]' in html
     assert 'id="mode2d"' in html
     assert 'id="mode3d"' in html
     assert 'id="show-jumps"' in html

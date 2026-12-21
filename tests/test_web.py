@@ -1,0 +1,133 @@
+"""Tests for the Docker-friendly waypoint web service."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.client import HTTPConnection
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from qw_waypoint_gen.generator import generate_waypoints
+from qw_waypoint_gen.web.server import create_server
+
+
+@pytest.fixture
+def web_server(tmp_path: Path, collision_bsp: bytes):
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    (maps / "testmap.bsp").write_bytes(collision_bsp)
+    server = create_server(maps)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server, maps
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def _request(server, method: str, path: str, data: dict[str, object] | None = None):
+    connection = HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+    body = json.dumps(data).encode("utf-8") if data is not None else None
+    headers = {"Content-Type": "application/json"} if body is not None else {}
+    connection.request(method, path, body=body, headers=headers)
+    response = connection.getresponse()
+    result = response.read()
+    status = response.status
+    content_type = response.getheader("Content-Type", "")
+    connection.close()
+    return status, content_type, result
+
+
+def test_web_lists_maps_and_serves_editor(web_server) -> None:
+    server, _ = web_server
+    status, content_type, body = _request(server, "GET", "/")
+    assert status == 200
+    assert "text/html" in content_type
+    assert b"QuakeWorld Waypoint Workshop" in body
+    assert b'<details class="map-tools" open>' in body
+    assert b"<summary>Map and waypoint tools</summary>" in body
+    assert b'<input id="rocket-jumps" type="checkbox" checked>' in body
+
+    status, _, body = _request(server, "GET", "/api/maps")
+    assert status == 200
+    assert json.loads(body) == {
+        "maps": [{"id": "testmap.bsp", "name": "testmap", "label": "testmap.bsp"}]
+    }
+
+
+@pytest.mark.parametrize(
+    ("fmt", "expected_format"),
+    [("ktx", b'"format":"ktx"'), ("frogbot", b'"format":"frogbot"')],
+)
+def test_generate_waypoints_in_browser(web_server, fmt: str, expected_format: bytes) -> None:
+    server, maps = web_server
+    before = (maps / "testmap.bsp").read_bytes()
+    status, content_type, body = _request(
+        server,
+        "POST",
+        "/api/generate",
+        {"map": "testmap.bsp", "format": fmt},
+    )
+    assert status == 200
+    assert "text/html" in content_type
+    assert b"waypoint-markers" in body
+    assert expected_format in body
+    assert b'id="editor-export"' in body
+    assert (maps / "testmap.bsp").read_bytes() == before
+    assert list(maps.iterdir()) == [maps / "testmap.bsp"]
+
+
+@pytest.mark.parametrize(("option", "expected"), [(None, True), (True, True), (False, False)])
+def test_generate_rocket_jump_default_and_override(web_server, option: bool | None, expected: bool) -> None:
+    server, _ = web_server
+    payload: dict[str, object] = {"map": "testmap.bsp"}
+    if option is not None:
+        payload["rocket_jumps"] = option
+    with patch("qw_waypoint_gen.web.server.generate_waypoints", wraps=generate_waypoints) as generate:
+        status, _, _ = _request(server, "POST", "/api/generate", payload)
+    assert status == 200
+    assert generate.call_args.args[1].rocket_jumps is expected
+
+
+def test_upload_qc_and_reject_invalid_map_or_filename(web_server) -> None:
+    server, maps = web_server
+    qc = (
+        "void() map_testmap = { custom_marker_start=3; N(140,64,24); LSQ(); "
+        "Z1(m1);Z1(m2);Z1(m3);m1.P0=m3;m3.P0=m1; }; "
+        "/* MarkerInfo\nm1 info_player_deathmatch 0 0 24;\n"
+        "m2 weapon_rocketlauncher 64 0 24;\nm3 marker 140 64 24;\n*/"
+    )
+    status, content_type, body = _request(
+        server,
+        "POST",
+        "/api/visualize",
+        {"map": "testmap.bsp", "filename": "map_testmap.qc", "contents": qc},
+    )
+    assert status == 200
+    assert "text/html" in content_type
+    assert b'"format":"frogbot"' in body
+    assert b"exportFrogbotQC" in body
+    assert list(maps.iterdir()) == [maps / "testmap.bsp"]
+
+    status, _, body = _request(
+        server,
+        "POST",
+        "/api/visualize",
+        {"map": "../outside.bsp", "filename": "routes.bot", "contents": ""},
+    )
+    assert status == 400
+    assert "map path" in json.loads(body)["error"]
+
+    status, _, body = _request(
+        server,
+        "POST",
+        "/api/visualize",
+        {"map": "testmap.bsp", "filename": "../routes.bot", "contents": ""},
+    )
+    assert status == 400
+    assert "plain .bot or .qc" in json.loads(body)["error"]
