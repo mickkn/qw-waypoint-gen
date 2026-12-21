@@ -9,7 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from qw_waypoint_gen.cli import app
-from qw_waypoint_gen.nav.bot_file import BotFileError, load_bot_file
+from qw_waypoint_gen.nav.bot_file import BotFileError, load_bot_file, load_frogbot_qc, load_waypoint_file
 
 
 def test_load_bot_resolves_entity_and_custom_indices(tmp_path: Path, collision_bsp: bytes) -> None:
@@ -87,3 +87,49 @@ def test_unassigned_path_metadata_blocks_editor_export(tmp_path: Path, collision
     bot.write_text("SetMarkerPathFlags 1 4 j\n", encoding="utf-8")
     data = load_bot_file(bsp, bot)
     assert data["ignored_commands"] == ["metadata on empty path 1:4"]
+
+
+def test_load_frogbot_qc_for_visualization_and_editing(tmp_path: Path, collision_bsp: bytes) -> None:
+    bsp, qc = tmp_path / "testmap.bsp", tmp_path / "map_testmap.qc"
+    bsp.write_bytes(collision_bsp)
+    qc.write_text(
+        "void() map_testmap = {\n"
+        "custom_marker_start=3;\nN(140,64,24);\nLSQ();\n"
+        "Z1(m1);Z1(m2);Z1(m3);G1(m2);\n"
+        "m1.T=8;m1.P0=m3;m1.D0=512;m1.rj_angles='65.0 -114.7 0';m3.P0=m1;\n"
+        "};\n/* MarkerInfo\n"
+        "m1 info_player_deathmatch 0 0 24;\nm2 weapon_rocketlauncher 64 0 24;\n"
+        "m3 marker 140 64 24;\n*/\n",
+        encoding="utf-8",
+    )
+
+    data = load_frogbot_qc(bsp, qc)
+
+    assert data["format"] == "frogbot"
+    assert data["max_markers"] == 350
+    assert len(data["markers"]) == 3
+    assert data["markers"][0]["position"] == [0, 0, 24]
+    assert data["markers"][0]["flags"] == "6"
+    assert data["markers"][0]["rj_angles"] == [65.0, -114.7]
+    assert data["markers"][0]["paths"] == [{
+        "slot": 0, "flags": "r", "to": 3, "description_bits": 512,
+        "rocket_jump": [65.0, -114.7, 0],
+    }]
+    assert data["markers"][2]["custom"]
+    assert load_waypoint_file(bsp, qc)["format"] == "frogbot"
+
+    out = tmp_path / "view.html"
+    result = CliRunner().invoke(app, ["visualize-bot", str(bsp), str(qc), "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    html = out.read_text(encoding="utf-8")
+    assert '"format":"frogbot"' in html
+    assert "exportFrogbotQC" in html
+    assert "edited.${extension}" in html
+
+
+def test_frogbot_qc_rejects_mismatched_entity_marker_start(tmp_path: Path, collision_bsp: bytes) -> None:
+    bsp, qc = tmp_path / "test.bsp", tmp_path / "map_test.qc"
+    bsp.write_bytes(collision_bsp)
+    qc.write_text("void() map_test = { custom_marker_start=99; LSQ(); };", encoding="utf-8")
+    with pytest.raises(BotFileError, match="custom_marker_start"):
+        load_frogbot_qc(bsp, qc)

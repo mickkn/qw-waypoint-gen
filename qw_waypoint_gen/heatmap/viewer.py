@@ -177,7 +177,7 @@ Only custom markers can be moved or deleted; deleting one also removes incoming 
 <button id="editor-delete" type="button">Delete selected</button>
 <button id="editor-undo" type="button">Undo</button>
 <button id="editor-validate" type="button">Check route</button>
-<button id="editor-export" type="button">Export .bot</button>
+<button id="editor-export" type="button">Export route</button>
 </div>
 </section>
 <section class="editor-section">

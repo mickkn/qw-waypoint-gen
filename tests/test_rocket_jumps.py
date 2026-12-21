@@ -2,7 +2,7 @@
 :File:      tests/test_rocket_jumps.py
 
 :Details:   Unit tests for steered flight, rocket jump simulation, the rocket
-            jump search, and the KTX rocket jump export.
+            jump search, and KTX/Frogbot rocket jump export.
 
 :Date:      2026-12-17
 :Author:    Mick K
@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from qw_waypoint_gen.cli import app
 from qw_waypoint_gen import generator
+from qw_waypoint_gen.exporters.frogbot_qc import render_frogbot_qc
 from qw_waypoint_gen.exporters.ktx_bot import render_ktx_bot
 from qw_waypoint_gen.generator import GenerationSettings, generate_waypoints
 from qw_waypoint_gen.geom.vector import vec3
@@ -227,12 +228,13 @@ def test_export_writes_angles_after_flags() -> None:
     assert "SetMarkerPath 1 1 3\nSetMarkerPathFlags 1 1 r\nSetRocketJumpPathFields 1 1 65.0 245.3 0\n" in text
 
 
-def test_cli_rejects_rocket_jumps_for_frogbot(tmp_path: Path, collision_bsp: bytes) -> None:
+def test_cli_supports_rocket_jumps_for_frogbot(tmp_path: Path, collision_bsp: bytes) -> None:
     bsp = tmp_path / "alpha.bsp"
     bsp.write_bytes(collision_bsp)
     args = ["generate", str(bsp), "--format", "frogbot", "--rocket-jumps", "--out", str(tmp_path / "out.qc")]
-    assert 0 != CliRunner().invoke(app, args).exit_code
-    assert not (tmp_path / "out.qc").exists()
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "out.qc").exists()
 
 
 @pytest.mark.parametrize(("map_name", "item"), [("aerowalk", 2), ("ztndm3", 34)])
@@ -244,3 +246,10 @@ def test_known_rocket_jump_items_are_found(map_name: str, item: int) -> None:
     assert not any(m.rocket_aims for m in plain.markers)
     result = generate_waypoints(bsp, GenerationSettings(rocket_jumps=True))
     assert item in {m.paths[slot] for m in result.markers for slot in m.rocket_aims}
+    qc = render_frogbot_qc(map_name, result.markers)
+    assert any(
+        f"m{marker.index}.D{slot}={D_ROCKET_JUMP};" in qc
+        for marker in result.markers
+        for slot in marker.rocket_aims
+    )
+    assert ".rj_angles='" in qc

@@ -69,14 +69,15 @@ BSP29 maps.
 - **Zones and goals**: zones grown over the path graph within engine limits, and goal
   numbers for quad, pent, armors, megahealth and the big weapons. KTX's built-in default
   goals (G19-G24) are left alone.
-- **Rocket jumps (experimental)**: `--rocket-jumps` (KTX format only) adds:
+- **Rocket jumps (experimental)**: `--rocket-jumps` adds:
   - Rocket jumps to items that cannot be reached on foot, kept only if they land from at
     least 75% of the run-ups KTX may start them from, including runs up to 20 degrees off
     the target.
   - Up to 10 shortcuts per map to valuable items, where the jump saves at least 1.5 seconds
     over walking. Shortcuts must land every time, at 90-100% run speed and up to
     35 degrees off the target.
-  - Any jump whose flight touches lava or slime is rejected.
+  - Any jump whose flight touches lava or slime is rejected. Frogbot output includes
+    rocket-jump path flags and compatible per-marker launch angles.
 - **CLI**: `qw-wpgen generate` for one map and `qw-wpgen batch` for a folder, with
   parallel worker processes (`--workers`) and existing `.bot` files kept unless
   `--overwrite` is given. Both print a JSON summary, and `generate` exits nonzero when an

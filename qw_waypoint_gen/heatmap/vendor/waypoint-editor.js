@@ -1,4 +1,4 @@
-/* Offline KTX route editing; the server's entity markers keep their indices. */
+/* Offline KTX and Frogbot route editing; entity markers keep their indices. */
 "use strict";
 (() => {
   if (!waypointData) return;
@@ -8,7 +8,15 @@
   const history = [];
   let placing = false;
   let destinationSource = null;
-  const markerFlags = "u6btefn", pathFlags = "w6rjva";
+  const isFrogbot = waypointData.format === "frogbot";
+  const maxMarkers = waypointData.max_markers || 300;
+  const markerFlags = isFrogbot ? "u6btef" : "u6btefn", pathFlags = isFrogbot ? "w6rjv" : "w6rjva";
+  const markerFlagBits = {u: 1, "6": 8, b: 16, f: 32, t: 64, e: 128, n: 1024};
+  const pathFlagBits = {w: 2, "6": 256, r: 512, j: 1024, v: 2048};
+  const knownMarkerBits = Object.values(markerFlagBits).reduce((bits, value) => bits | value, 0);
+  const knownPathBits = Object.values(pathFlagBits).reduce((bits, value) => bits | value, 0);
+  el("export").textContent = `Export .${isFrogbot ? "qc" : "bot"}`;
+  if (isFrogbot) document.querySelector("#editor-path-help li:last-child").textContent = "a — KTX-only angle hint";
   function status(message) { el("status").textContent = message; }
   el("path-help-toggle").addEventListener("click", () => {
     const help = el("path-help");
@@ -53,11 +61,11 @@
     try { action(); } catch (error) { status(error.message); }
   }
   function add(position) {
-    if (waypoints.length >= 300) fail("KTX supports at most 300 markers.");
+    if (waypoints.length >= maxMarkers) fail(`${isFrogbot ? "Frogbot" : "KTX"} supports at most ${maxMarkers} markers.`);
     const zone = waypointByIndex.get(selectedWaypoint)?.zone || 0;
     snapshot();
     const marker = {index: waypoints.length + 1, position, classname: "marker", custom: true,
-      zone, goal: 0, flags: "", paths: [], position_estimated: false};
+      zone, goal: 0, flags: "", type_bits: 0, paths: [], position_estimated: false};
     waypoints.push(marker);
     selectedWaypoint = marker.index;
     refresh();
@@ -128,7 +136,7 @@
   };
   el("delete").addEventListener("click", () => safe(() => {
     const marker = selected();
-    if (!marker.custom) fail("Entity markers cannot be deleted; KTX assigns their numbering.");
+    if (!marker.custom) fail("Entity markers cannot be deleted; their numbering is assigned by the map.");
     if (!window.confirm(`Delete marker ${marker.index} and all paths to it? Later custom markers are renumbered.`)) return;
     snapshot();
     const index = marker.index;
@@ -175,6 +183,8 @@
     const marker = selected(), zone = integer("zone", 0, 24), goal = integer("goal", 0, 24);
     const value = flags("flags", markerFlags);
     snapshot();
+    const typeBits = [...value].reduce((bits, flag) => bits | markerFlagBits[flag], 0);
+    marker.type_bits = ((marker.type_bits || 0) & ~knownMarkerBits) | typeBits;
     Object.assign(marker, {zone, goal, flags: value});
     refresh();
     status("Marker settings updated.");
@@ -213,12 +223,12 @@
     const problems = [];
     if (waypointData.ignored_commands.length)
       problems.push(`Export blocked: unsupported commands or path metadata: ${waypointData.ignored_commands.join(", ")}.`);
-    if (waypoints.length > 300) problems.push("More than 300 markers.");
+    if (waypoints.length > maxMarkers) problems.push(`More than ${maxMarkers} markers.`);
     const sizes = new Map();
     for (const marker of waypoints) {
       if (marker.zone) sizes.set(marker.zone, (sizes.get(marker.zone) || 0) + 1);
       if (marker.zone < 0 || marker.zone > 24 || marker.goal < 0 || marker.goal > 24)
-        problems.push(`Marker ${marker.index}: zone or goal outside KTX limits.`);
+        problems.push(`Marker ${marker.index}: zone or goal outside route limits.`);
       if (marker.paths.length > 8) problems.push(`Marker ${marker.index}: more than 8 paths.`);
       if (marker.paths.length && !marker.zone) problems.push(`Marker ${marker.index}: paths but no zone.`);
       for (const path of marker.paths) {
@@ -232,6 +242,7 @@
   function exportText() {
     const problems = errors();
     if (problems.length) fail(problems.join("\n"));
+    if (isFrogbot) return exportFrogbotQC();
     const lines = ["// Edited by qw-waypoint-gen"];
     if (waypointData.death_height !== null && waypointData.death_height !== undefined)
       lines.push(`SetMapDeathHeight ${waypointData.death_height}`);
@@ -250,6 +261,50 @@
       }
     }
     return lines.join("\n") + "\n";
+  }
+  function exportFrogbotQC() {
+    const mapName = String(data.report.map).replace(/\+/g, "PLUS").replace(/-/g, "DASH");
+    const entityCount = waypoints.filter(marker => !marker.custom).length;
+    const lines = [
+      "// Edited by qw-waypoint-gen.",
+      `void() map_${mapName} =`,
+      "{",
+      `custom_marker_start=${entityCount + 1};`,
+    ];
+    const customs = waypoints.filter(marker => marker.custom);
+    for (let i = 0; i < customs.length; i += 4) {
+      lines.push(customs.slice(i, i + 4)
+        .map(marker => `N(${marker.position.map(roundCoordinate).join(",")});`).join(""));
+    }
+    lines.push("LSQ();");
+    const zones = waypoints.filter(marker => marker.zone).map(marker => `Z${marker.zone}(m${marker.index});`);
+    const goals = waypoints.filter(marker => marker.goal).map(marker => `G${marker.goal}(m${marker.index});`);
+    const types = waypoints.filter(marker => marker.type_bits)
+      .map(marker => `m${marker.index}.T=${marker.type_bits};`);
+    for (const statements of [zones, goals, types]) {
+      for (let i = 0; i < statements.length; i += 8) lines.push(statements.slice(i, i + 8).join(""));
+    }
+    const paths = [], descriptions = [], angles = [];
+    for (const marker of waypoints) {
+      for (const path of marker.paths) {
+        paths.push(`m${marker.index}.P${path.slot}=m${path.to};`);
+        const bits = ((path.description_bits || 0) & ~knownPathBits) |
+          [...path.flags].reduce((value, flag) => value | (pathFlagBits[flag] || 0), 0);
+        if (bits) descriptions.push(`m${marker.index}.D${path.slot}=${bits};`);
+      }
+      if (marker.rj_angles) {
+        angles.push(`m${marker.index}.rj_angles='${marker.rj_angles[0]} ${marker.rj_angles[1]} 0';`);
+      }
+    }
+    for (const statements of [paths, descriptions]) {
+      for (let i = 0; i < statements.length; i += 6) lines.push(statements.slice(i, i + 6).join(""));
+    }
+    lines.push(...angles, "};", "/* MarkerInfo");
+    for (const marker of waypoints) {
+      lines.push(`m${marker.index} ${marker.classname} ${marker.position.map(roundCoordinate).join(" ")};`);
+    }
+    lines.push("*/", "");
+    return lines.join("\n");
   }
   function warnings() {
     const deadEnds = [];
@@ -271,7 +326,8 @@
     const blob = new Blob([text], {type: "text/plain;charset=utf-8"});
     const url = URL.createObjectURL(blob), link = document.createElement("a");
     link.href = url;
-    link.download = waypointData.file.replace(/\.bot$/i, "") + ".edited.bot";
+    const extension = isFrogbot ? "qc" : "bot";
+    link.download = waypointData.file.replace(/\.(bot|qc)$/i, "") + `.edited.${extension}`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     status("Exported. Paths and marker positions have not been collision-tested; test the route in game.");

@@ -3,22 +3,33 @@
 from __future__ import annotations
 
 import math
+import re
 import shlex
 from pathlib import Path
 from typing import Any
 
-from qw_waypoint_gen.nav.markers import build_entity_markers, static_solid_models
+from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
+from qw_waypoint_gen.nav.markers import (
+    FROGBOT_MAX_MARKERS,
+    KTX_MAX_MARKERS,
+    build_entity_markers,
+    static_solid_models,
+)
 from qw_waypoint_gen.parsers.bsp_parser import QuakeBsp
 from qw_waypoint_gen.sim.hull_trace import HULL_POINT, CompositeTracer, HullTracer
 from qw_waypoint_gen.sim.movement import MovementSimulator
 
 
 class BotFileError(ValueError):
-    """A route file cannot be interpreted."""
+    """A waypoint file cannot be interpreted."""
 
 
-def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
-    """Resolve KTX entity marker numbering and read custom markers and paths."""
+_MARKER_FLAG_BITS = ((1, "u"), (8, "6"), (16, "b"), (64, "t"), (128, "e"), (32, "f"))
+_PATH_FLAG_BITS = ((2, "w"), (256, "6"), (D_ROCKET_JUMP, "r"), (1024, "j"), (2048, "v"))
+
+
+def _entity_waypoints(bsp_path: Path) -> tuple[QuakeBsp, list[dict[str, Any]]]:
+    """Build the entity waypoint list shared by both route formats."""
     bsp = QuakeBsp.load(bsp_path)
     sim = MovementSimulator(
         CompositeTracer.for_player(bsp, static_solid_models(bsp)),
@@ -32,6 +43,12 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
             "custom": False, "zone": 0, "goal": 0, "flags": "", "paths": [],
             "position_estimated": marker.nav_pos is None,
         })
+    return bsp, markers
+
+
+def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
+    """Resolve KTX entity marker numbering and read custom markers and paths."""
+    _, markers = _entity_waypoints(bsp_path)
 
     commands: list[tuple[int, list[str]]] = []
     for line_number, line in enumerate(bot_path.read_text(encoding="utf-8-sig").splitlines(), 1):
@@ -134,5 +151,173 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
         else:
             ignored.add(f"metadata on empty path {index}:{path['slot']}")
     return {
-        "file": bot_path.name, "markers": markers, "ignored_commands": sorted(ignored), "death_height": death_height,
+        "file": bot_path.name, "format": "ktx", "max_markers": KTX_MAX_MARKERS,
+        "markers": markers, "ignored_commands": sorted(ignored), "death_height": death_height,
     }
+
+
+def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
+    """Read Frogbot waypoint assignments and resolve their BSP entity markers."""
+    _, markers = _entity_waypoints(bsp_path)
+    try:
+        source = qc_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError) as exc:
+        raise BotFileError(str(exc)) from exc
+
+    marker_info = re.search(r"/\*\s*MarkerInfo\b(.*?)\*/", source, re.DOTALL)
+    marker_positions: dict[int, tuple[str, list[int]]] = {}
+    if marker_info:
+        for line in marker_info.group(1).splitlines():
+            if not line.strip():
+                continue
+            match = re.fullmatch(r"\s*m(\d+)\s+(\S+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+);\s*", line)
+            if not match:
+                raise BotFileError(f"invalid MarkerInfo entry: {line.strip()[:80]}")
+            index = int(match.group(1))
+            if index in marker_positions:
+                raise BotFileError(f"duplicate MarkerInfo entry for marker {index}")
+            marker_positions[index] = (match.group(2), [int(match.group(i)) for i in (3, 4, 5)])
+
+    body_source = re.sub(r"/\*.*?\*/|//[^\r\n]*", "", source, flags=re.DOTALL)
+    body_match = re.search(r"\bvoid\s*\(\s*\)\s*\w+\s*=\s*\{(.*?)\};", body_source, re.DOTALL)
+    if not body_match:
+        raise BotFileError("missing Frogbot waypoint function body")
+    statements = [statement.strip() for statement in body_match.group(1).split(";") if statement.strip()]
+
+    custom_start: int | None = None
+    custom_positions: list[list[int]] = []
+    assignments: list[tuple[int, str, re.Match[str]]] = []
+    ignored: set[str] = set()
+    pattern = re.compile(
+        r"(?P<custom_start>custom_marker_start\s*=\s*(?P<custom_start_value>\d+))"
+        r"|(?P<custom>N\(\s*(?P<n_x>-?\d+)\s*,\s*(?P<n_y>-?\d+)\s*,\s*(?P<n_z>-?\d+)\s*\))"
+        r"|(?P<ignore>LSQ\(\))"
+        r"|Z(?P<zone>\d+)\(m(?P<zone_index>\d+)\)"
+        r"|G(?P<goal>\d+)\(m(?P<goal_index>\d+)\)"
+        r"|m(?P<type_index>\d+)\.T\s*=\s*(?P<type_bits>\d+)"
+        r"|m(?P<path_index>\d+)\.P(?P<path_slot>[0-7])\s*=\s*m(?P<path_destination>\d+)"
+        r"|m(?P<description_index>\d+)\.D(?P<description_slot>[0-7])\s*=\s*(?P<description_bits>\d+)"
+        r"|(?P<angles>m(?P<angle_index>\d+)\.rj_angles\s*=\s*'\s*"
+        r"(?P<pitch>[+-]?\d+(?:\.\d+)?)\s+(?P<yaw>[+-]?\d+(?:\.\d+)?)\s+[+-]?0(?:\.0+)?\s*'"
+        r")"
+    )
+    for statement in statements:
+        match = pattern.fullmatch(statement)
+        if not match:
+            ignored.add(f"unsupported QC statement: {statement[:80]}")
+            continue
+        groups = match.groupdict()
+        kind = next((name for name, value in groups.items() if value is not None), None)
+        if kind == "custom_start":
+            custom_start = int(groups["custom_start_value"])
+        elif kind == "custom":
+            custom_positions.append([int(groups[f"n_{axis}"]) for axis in ("x", "y", "z")])
+        elif kind not in ("ignore",):
+            assignments.append((0, kind or "", match))
+
+    if custom_start is not None and custom_start != len(markers) + 1:
+        raise BotFileError(
+            f"custom_marker_start is {custom_start}, but the BSP provides {len(markers)} Frogbot entity markers"
+        )
+    if marker_positions:
+        highest = max(marker_positions)
+        if sorted(marker_positions) != list(range(1, highest + 1)):
+            raise BotFileError("MarkerInfo indices are not contiguous starting at 1")
+        if highest != len(markers) + len(custom_positions):
+            raise BotFileError(
+                f"MarkerInfo has {highest} markers, but the BSP and N() statements provide "
+                f"{len(markers) + len(custom_positions)}"
+            )
+        for index, (classname, position) in sorted(marker_positions.items()):
+            marker = markers[index - 1] if index <= len(markers) else None
+            if marker is None:
+                marker = {
+                    "index": index, "position": position, "classname": classname, "custom": True,
+                    "zone": 0, "goal": 0, "flags": "", "paths": [], "position_estimated": False,
+                    "type_bits": 0,
+                }
+                markers.append(marker)
+            else:
+                marker["position"] = position
+                marker["classname"] = classname
+    else:
+        markers.extend({
+            "index": len(markers) + index + 1, "position": position, "classname": "marker",
+            "custom": True, "zone": 0, "goal": 0, "flags": "", "paths": [],
+            "position_estimated": False, "type_bits": 0,
+        } for index, position in enumerate(custom_positions))
+
+    if len(custom_positions) != len(markers) - sum(not marker["custom"] for marker in markers):
+        raise BotFileError("MarkerInfo custom marker count does not match the N() statements")
+
+    paths: dict[tuple[int, int], dict[str, Any]] = {}
+    marker_angles: dict[int, list[float]] = {}
+    for _, kind, match in assignments:
+        groups = match.groupdict()
+        if kind == "zone":
+            zone, index = int(groups["zone"]), int(groups["zone_index"])
+            if not 1 <= index <= len(markers):
+                raise BotFileError(f"zone assignment references missing marker {index}")
+            markers[index - 1]["zone"] = zone
+        elif kind == "goal":
+            goal, index = int(groups["goal"]), int(groups["goal_index"])
+            if not 1 <= index <= len(markers):
+                raise BotFileError(f"goal assignment references missing marker {index}")
+            markers[index - 1]["goal"] = goal
+        elif kind == "type_index":
+            index, bits = int(groups["type_index"]), int(groups["type_bits"])
+            if not 1 <= index <= len(markers):
+                raise BotFileError(f"type assignment references missing marker {index}")
+            markers[index - 1]["type_bits"] = bits
+            markers[index - 1]["flags"] = "".join(letter for bit, letter in _MARKER_FLAG_BITS if bits & bit)
+        elif kind == "path_index":
+            index = int(groups["path_index"])
+            slot = int(groups["path_slot"])
+            destination = int(groups["path_destination"])
+            paths.setdefault((index, slot), {"slot": slot, "flags": ""})["to"] = destination
+        elif kind == "description_index":
+            index = int(groups["description_index"])
+            slot = int(groups["description_slot"])
+            bits = int(groups["description_bits"])
+            path = paths.setdefault((index, slot), {"slot": slot, "flags": "", "description_bits": 0})
+            path["description_bits"] = bits
+            path["flags"] = "".join(letter for bit, letter in _PATH_FLAG_BITS if bits & bit)
+        elif kind == "angles":
+            index = int(groups["angle_index"])
+            marker_angles[index] = [float(groups["pitch"]), float(groups["yaw"])]
+
+    for (index, _), path in sorted(paths.items()):
+        if not 1 <= index <= len(markers):
+            raise BotFileError(f"path source marker {index} does not exist")
+        if "to" not in path:
+            ignored.add(f"metadata on empty path {index}:{path['slot']}")
+            continue
+        if not 1 <= path["to"] <= len(markers):
+            raise BotFileError(f"path destination marker {path['to']} does not exist")
+        if path["flags"].find("r") >= 0 and index in marker_angles:
+            pitch, yaw = marker_angles[index]
+            path["rocket_jump"] = [pitch, yaw, 0]
+        markers[index - 1]["paths"].append(path)
+    for marker in markers:
+        marker["paths"].sort(key=lambda path: path["slot"])
+    for index, angles in marker_angles.items():
+        if not 1 <= index <= len(markers):
+            raise BotFileError(f"rocket-jump angle marker {index} does not exist")
+        marker = markers[index - 1]
+        marker["rj_angles"] = angles
+        for path in marker["paths"]:
+            if "r" in path["flags"]:
+                path["rocket_jump"] = [angles[0], angles[1], 0]
+
+    return {
+        "file": qc_path.name, "format": "frogbot", "max_markers": FROGBOT_MAX_MARKERS,
+        "markers": markers, "ignored_commands": sorted(ignored), "death_height": None,
+        "map_name": bsp_path.stem,
+    }
+
+
+def load_waypoint_file(bsp_path: Path, route_path: Path) -> dict[str, Any]:
+    """Load a KTX .bot or Frogbot waypoint .qc file."""
+    if route_path.suffix.lower() == ".qc":
+        return load_frogbot_qc(bsp_path, route_path)
+    return load_bot_file(bsp_path, route_path)

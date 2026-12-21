@@ -14,7 +14,9 @@ import re
 
 from qw_waypoint_gen.exporters.frogbot_qc import quakecify_map_name, render_frogbot_qc
 from qw_waypoint_gen.geom.vector import vec3
+from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
 from qw_waypoint_gen.nav.markers import Marker
+from qw_waypoint_gen.sim.rocket_jump import RocketAim
 
 # The statement regexes waypoint_map_inject.py parse_statement() accepts.
 _INJECT_PATTERNS = (
@@ -27,6 +29,7 @@ _INJECT_PATTERNS = (
     re.compile(r"m(\d+)\.D([0-7])=(\d+)$"),
     re.compile(r"custom_marker_start=(\d+)$"),
 )
+_RJ_ANGLE_PATTERN = re.compile(r"m(\d+)\.rj_angles='(-?\d+(?:\.\d+)? -?\d+(?:\.\d+)? 0)'$")
 _INFO_PATTERN = re.compile(r"m(\d+) (\S+) (-?\d+ -?\d+ -?\d+);$", re.MULTILINE)
 
 
@@ -86,7 +89,31 @@ def test_flags_only_for_flagged_slots() -> None:
     assert "m2.D0=" not in text
 
 
-def test_every_statement_matches_injector_regexes() -> None:
+def test_rocket_jump_exports_frogbot_flag_and_aim() -> None:
+    markers = _sample_markers()
+    markers[0].path_flags[0] = D_ROCKET_JUMP
+    markers[0].rocket_aims[0] = RocketAim(65.0, 245.34)
+
+    text = render_frogbot_qc("testmap", markers)
+
+    assert "m1.D0=512;" in text
+    assert "m1.rj_angles='65.0 -114.7 0';" in text
+
+
+def test_conflicting_rocket_angles_use_frogbot_default_aim() -> None:
+    markers = _sample_markers()
+    markers[0].paths.append(3)
+    markers[0].path_flags.update({0: D_ROCKET_JUMP, 1: D_ROCKET_JUMP})
+    markers[0].rocket_aims.update({0: RocketAim(65.0, 90.0), 1: RocketAim(65.0, 180.0)})
+
+    text = render_frogbot_qc("testmap", markers)
+
+    assert f"m1.D0={D_ROCKET_JUMP};" in text
+    assert f"m1.D1={D_ROCKET_JUMP};" in text
+    assert "m1.rj_angles=" not in text
+
+
+def test_injector_statements_match_patterns_except_source_only_rj_angles() -> None:
     text = render_frogbot_qc("testmap", _sample_markers())
     in_body = False
     in_info = False
@@ -112,6 +139,8 @@ def test_every_statement_matches_injector_regexes() -> None:
         if not in_body:
             continue
         for statement in filter(None, (s.strip() for s in line.split(";"))):
+            if _RJ_ANGLE_PATTERN.match(statement):
+                continue
             matched = any(p.match(statement) for p in _INJECT_PATTERNS)
             assert matched, f"Statement rejected by injector regexes: {statement}"
 

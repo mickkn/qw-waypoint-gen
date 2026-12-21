@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
 from qw_waypoint_gen.nav.markers import Marker
 
 # Frogbot save masks (defs.qc).
@@ -43,8 +44,8 @@ def render_frogbot_qc(map_name: str, markers: list[Marker]) -> str:
 
     Layout follows the waypoint tool dump: header, custom_marker_start,
     N() lines (4 per line, custom markers only), LSQ(), then Z/G/T blocks
-    (8 statements per line), P/D blocks (6 per line), closing brace, and the
-    MarkerInfo trailer comment listing every marker.
+    (8 statements per line), P/D blocks (6 per line), rocket-jump angles,
+    closing brace, and the MarkerInfo trailer comment listing every marker.
 
     Args:
         map_name: Map name (lowercase BSP stem).
@@ -72,6 +73,7 @@ def render_frogbot_qc(map_name: str, markers: list[Marker]) -> str:
     lines.extend(_pack(_type_statements(ordered), _STATEMENTS_PER_LINE))
     lines.extend(_pack(_path_statements(ordered), _PATHS_PER_LINE))
     lines.extend(_pack(_flag_statements(ordered), _PATHS_PER_LINE))
+    lines.extend(_rocket_angle_statements(ordered))
     lines.append("};")
     lines.append("/* MarkerInfo")
     lines.extend(_marker_info_lines(ordered))
@@ -143,6 +145,26 @@ def _flag_statements(markers: list[Marker]) -> list[str]:
             flags = marker.path_flags.get(slot, 0) & SAVED_DESCRIPTION
             if flags:
                 out.append(f"m{marker.index}.D{slot}={flags};")
+    return out
+
+
+def _rocket_angle_statements(markers: list[Marker]) -> list[str]:
+    """Render Frogbot's per-marker rocket-jump angle overrides when unambiguous."""
+    out: list[str] = []
+    for marker in markers:
+        rocket_slots = [
+            slot for slot in range(len(marker.paths)) if marker.path_flags.get(slot, 0) & D_ROCKET_JUMP
+        ]
+        if not rocket_slots or any(slot not in marker.rocket_aims for slot in rocket_slots):
+            continue
+        aims = [marker.rocket_aims[slot] for slot in rocket_slots]
+        angles = {
+            (f"{aim.pitch:.1f}", f"{((aim.yaw + 180.0) % 360.0) - 180.0:.1f}")
+            for aim in aims
+        }
+        if len(angles) == 1:
+            pitch, yaw = next(iter(angles))
+            out.append(f"m{marker.index}.rj_angles='{pitch} {yaw} 0';")
     return out
 
 

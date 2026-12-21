@@ -86,7 +86,7 @@ Options:
 | `--grid`          | 128     | Floor sampling grid spacing (map units)                                                          |
 | `--link-distance` | 400     | Maximum straight-line path link distance                                                         |
 | `--max-fall`      | ~264    | Maximum fall height allowed on paths                                                             |
-| `--rocket-jumps`  | off     | Experimental, `ktx` only: add rocket jumps to unreachable items, plus shortcuts to valuable ones |
+| `--rocket-jumps`  | off     | Experimental: add rocket jumps to unreachable items and shortcuts to valuable ones (`ktx` or `frogbot`) |
 | `--heatmap`       | none    | Generate only: experimental demo-guided custom marker placement from an `analyze-demo` JSON report |
 | `--demo-rocket-jumps` | none | Generate only, KTX: simulate likely rocket-jump routes from an `analyze-demo` JSON report |
 | `--center-markers` | off | Experimental: center custom markers in constrained walkable space |
@@ -131,7 +131,8 @@ mode) and save over the generated file.
 
 ### Visualizing bot waypoints
 
-Render any KTX `.bot` file against its matching BSP, without requiring a demo:
+Render any KTX `.bot` or Frogbot `.qc` waypoint file against its matching BSP,
+without requiring a demo:
 
 ```powershell
 qw-wpgen visualize-bot maps\q1q3monsoon.bsp bots\maps\q1q3monsoon.bot
@@ -143,6 +144,8 @@ and outgoing paths. Cyan markers are custom; yellow markers come from map
 entities. Arrows show path direction, and orange paths have flags. Toggle
 paths or show only those leaving the selected marker; Min Z and Max Z filter
 both views. `--out` chooses another HTML path.
+For a Frogbot file, the editor exports a separate `.edited.qc` file, preserving
+Frogbot's 350-marker capacity and per-marker rocket-jump angle overrides.
 
 Entity-marker locations are reconstructed from the BSP and snapped to the
 player hull where possible; some are estimates. Explicit view offsets are
@@ -171,12 +174,13 @@ manually. Use **Undo** to reverse edits. Entity markers cannot be moved or delet
 their indices from the map. Deleting a custom marker also removes incoming
 paths and renumbers later custom markers and references.
 
-**Check route** checks KTX marker, path and zone limits and warns about paths
-to markers with no exits. **Export .bot** downloads a separate
-`<map>.edited.bot`; it does not overwrite the source. Export is blocked if
+**Check route** checks marker, path and zone limits and warns about paths
+to markers with no exits. **Export route** downloads a separate `<map>.edited.bot` for KTX or
+`map_<map>.edited.qc` for Frogbot; it does not overwrite the source. QC editing
+preserves Frogbot marker limits and rocket-jump angle overrides. Export is blocked if
 the file contains unsupported commands or unassigned path metadata that
 would otherwise be lost. To install, rename the exported file to the map's
-`.bot` name and put it in the server's KTX routes directory.
+route name and copy it to the appropriate server directory.
 
 Floor placement uses visible render geometry and puts the marker origin 24
 units above the clicked surface. Neither placement nor edited paths are
@@ -342,6 +346,15 @@ direction and run speed (90-100% of `sv_maxspeed`) KTX may trigger it with.
   generated jumps should still be checked on a live server. They are listed under
   `rocket_jumps` in the summary.
 - KTX's per-path firing delay has no effect in 1.47, so jumps that need one are not found.
+
+With `--format frogbot`, generated rocket-jump paths are marked for Frogbot and
+their launch angles are included when all rocket jumps leaving a marker use the
+same aim. Frogbot stores custom angles per source marker; if those paths need
+different angles, the generated angles are omitted for that marker and Frogbot
+uses its default aim. Frogbot only attempts custom-angle rocket jumps at skill
+5 or higher. The `.ent` injection workflow preserves rocket-jump path flags but
+does not preserve these angle overrides; use the generated QC source to retain
+them.
 
 ## Using the output with Frogbot (`--format frogbot`)
 

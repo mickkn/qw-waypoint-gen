@@ -27,7 +27,7 @@ from qw_waypoint_gen.generator import generate_waypoints
 from qw_waypoint_gen.heatmap.analysis import DemoAnalysisError, analyze_demos, map_surfaces
 from qw_waypoint_gen.heatmap.preferences import HeatmapError
 from qw_waypoint_gen.heatmap.viewer import render_heatmap
-from qw_waypoint_gen.nav.bot_file import BotFileError, load_bot_file
+from qw_waypoint_gen.nav.bot_file import BotFileError, load_waypoint_file
 from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS
 from qw_waypoint_gen.nav.markers import KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.zones import ZoneAssignmentError
@@ -75,8 +75,8 @@ def _write(out_path: Path, result: GenerationResult, fmt: OutputFormat) -> None:
 
 
 _ROCKET_JUMPS_HELP = (
-    "Experimental, KTX only: add rocket jumps to items that cannot be reached on foot, "
-    "and shortcuts that save long walks to valuable items."
+    "Experimental: add rocket jumps to unreachable items and shortcuts to valuable items. "
+    "Exports to KTX and Frogbot."
 )
 _CENTER_MARKERS_HELP = "Experimental: center custom markers in constrained walkable space."
 
@@ -87,8 +87,6 @@ def _settings(
     center_markers: bool = False,
 ) -> GenerationSettings:
     """Build generation settings for the target format."""
-    if rocket_jumps and OutputFormat.KTX != fmt:
-        raise typer.BadParameter("rocket jumps need the ktx output format", param_hint="--rocket-jumps")
     if demo_rocket_jumps is not None and OutputFormat.KTX != fmt:
         raise typer.BadParameter("demo rocket jumps need the ktx output format", param_hint="--demo-rocket-jumps")
     return GenerationSettings(
@@ -189,7 +187,7 @@ def analyze_demo(
     analyzer: str = typer.Option("qw-analyze", help="Path to the external qw-analyze executable."),
     cell_size: float = typer.Option(64.0, help="3D heatmap cell size in map units."),
     bot: Path | None = typer.Option(None, "--bot", exists=True, readable=True, dir_okay=False,
-                                    help="Overlay a KTX .bot waypoint file."),
+                                    help="Overlay a KTX .bot or Frogbot .qc waypoint file."),
 ) -> None:
     """Analyze MVD player movement and render a map overview."""
     html_path = out or Path(f"{bsp_file.stem.lower()}.heatmap.html")
@@ -200,7 +198,7 @@ def analyze_demo(
     try:
         heatmap = analyze_demos(bsp_file, demos, analyzer, cell_size)
         if bot is not None:
-            heatmap["waypoints"] = load_bot_file(bsp_file, bot)
+            heatmap["waypoints"] = load_waypoint_file(bsp_file, bot)
         surfaces = map_surfaces(bsp_file)
         html_path.write_text(render_heatmap(heatmap, surfaces), encoding="utf-8")
         json_path.write_text(json.dumps(heatmap, indent=2, allow_nan=False) + "\n", encoding="utf-8")
@@ -225,15 +223,15 @@ def analyze_demo(
 @app.command("visualize-bot")
 def visualize_bot(
     bsp_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Matching map BSP."),
-    bot_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="KTX .bot route file."),
+    bot_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="KTX .bot or Frogbot .qc file."),
     out: Path | None = typer.Option(None, "--out", "-o", help="HTML output; defaults to <map>.waypoints.html."),
 ) -> None:
-    """Render a KTX waypoint file on an interactive 3D map."""
+    """Render a KTX .bot or Frogbot .qc waypoint file on an interactive 3D map."""
     target = out or Path(f"{bsp_file.stem.lower()}.waypoints.html")
     if target.resolve() in {bsp_file.resolve(), bot_file.resolve()}:
         raise typer.BadParameter("Output must not overwrite an input file", param_hint="--out")
     try:
-        waypoints = load_bot_file(bsp_file, bot_file)
+        waypoints = load_waypoint_file(bsp_file, bot_file)
         report = {"map": bsp_file.stem, "cell_size": 64, "cells": [], "waypoints": waypoints,
                   "waypoint_only": True}
         target.write_text(render_heatmap(report, map_surfaces(bsp_file)), encoding="utf-8")
