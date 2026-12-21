@@ -85,6 +85,8 @@ def convert_waypoints(
             if len(source_aims) > 1:
                 warnings.append(f"Marker {index}: Frogbot cannot store different rocket aims for each path")
         else:
+            if "view_offset" in marker:
+                warnings.append(f"Marker {index}: Frogbot view offset conversion to KTX is not supported")
             unknown_type = marker.get("type_bits", 0) & ~sum(_MARKER_BITS.values())
             if unknown_type:
                 warnings.append(f"Marker {index}: Frogbot type bits {unknown_type} cannot be represented in KTX")

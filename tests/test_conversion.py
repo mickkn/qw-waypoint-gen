@@ -139,6 +139,14 @@ def test_qc_content_outside_function_cannot_be_silently_discarded(
         convert_waypoints(load_waypoint_file(bsp, qc), "test", "ktx")
 
 
+def test_frogbot_view_offset_requires_loss_confirmation(tmp_path: Path, collision_bsp: bytes) -> None:
+    bsp, qc = tmp_path / "test.bsp", tmp_path / "map_test.qc"
+    bsp.write_bytes(collision_bsp)
+    qc.write_text("void() map_test = { LSQ(); m1.view_ofs_z=9; };", encoding="utf-8")
+    with pytest.raises(ConversionLoss, match="Frogbot view offset"):
+        convert_waypoints(load_waypoint_file(bsp, qc), "test", "ktx")
+
+
 @pytest.mark.parametrize(("qc_yaw", "ktx_yaw"), [(-45, 315), (-1, 359), (0, 360), (90, 90)])
 def test_rocket_yaw_converts_between_engine_conventions(
     tmp_path: Path, collision_bsp: bytes, qc_yaw: int, ktx_yaw: int,

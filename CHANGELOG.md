@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [1.1.0] - 2026-12-21
 
+### Fixed
+
+- Load Frogbot routes with sparse `MarkerInfo` comments, including the
+  Aerowalk route, while preserving `view_ofs_z` when exporting edited QC.
+
 ### Added
 
 - **Waypoint conversion**: convert between KTX `.bot` and Frogbot `.qc` using

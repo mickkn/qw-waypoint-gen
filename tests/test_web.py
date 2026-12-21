@@ -153,3 +153,21 @@ def test_convert_uploaded_routes_with_loss_confirmation(web_server) -> None:
     assert status == 200
     assert json.loads(body)["filename"] == "testmap.bot"
     assert list(maps.iterdir()) == [maps / "testmap.bsp"]
+
+
+def test_upload_aerowalk_qc_with_sparse_marker_info(web_server, monkeypatch: pytest.MonkeyPatch) -> None:
+    qc = Path(__file__).resolve().parents[1] / "map_aerowalk.qc"
+    if not qc.is_file():
+        pytest.skip("Optional local Aerowalk QC fixture is not available")
+    server, _ = web_server
+    entities = [{
+        "index": index, "position": [index, 0, 0], "classname": "entity",
+        "custom": False, "zone": 0, "goal": 0, "flags": "", "paths": [], "position_estimated": True,
+    } for index in range(1, 50)]
+    monkeypatch.setattr("qw_waypoint_gen.nav.bot_file._entity_waypoints", lambda _: (None, entities))
+    status, _, body = _request(server, "POST", "/api/visualize", {
+        "map": "testmap.bsp", "filename": qc.name, "contents": qc.read_text(encoding="utf-8"),
+    })
+    assert status == 200
+    assert b'"view_offset":9.0' in body
+    assert b'"ignored_commands":[]' in body

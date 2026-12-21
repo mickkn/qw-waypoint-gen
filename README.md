@@ -145,7 +145,9 @@ entities. Arrows show path direction, and orange paths have flags. Toggle
 paths or show only those leaving the selected marker; Min Z and Max Z filter
 both views. `--out` chooses another HTML path.
 For a Frogbot file, the editor exports a separate `.edited.qc` file, preserving
-Frogbot's 350-marker capacity and per-marker rocket-jump angle overrides.
+Frogbot's 350-marker capacity, view offsets and per-marker rocket-jump angle
+overrides. Sparse `MarkerInfo` comments are supported; missing entity positions
+are reconstructed from the BSP.
 
 Entity-marker locations are reconstructed from the BSP and snapped to the
 player hull where possible; some are estimates. Explicit view offsets are

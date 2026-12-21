@@ -175,6 +175,7 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
         raise BotFileError(str(exc)) from exc
 
     marker_info = re.search(r"/\*\s*MarkerInfo\b(.*?)\*/", source, re.DOTALL)
+    declared_start = re.search(r"//\s*custom markers start at m(\d+)\b", source, re.IGNORECASE)
     marker_positions: dict[int, tuple[str, list[int]]] = {}
     if marker_info:
         for line in marker_info.group(1).splitlines():
@@ -207,6 +208,7 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
         r"|Z(?P<zone>\d+)\(m(?P<zone_index>\d+)\)"
         r"|G(?P<goal>\d+)\(m(?P<goal_index>\d+)\)"
         r"|m(?P<type_index>\d+)\.T\s*=\s*(?P<type_bits>\d+)"
+        r"|m(?P<view_index>\d+)\.view_ofs_z\s*=\s*(?P<view_value>[+-]?(?:\d+(?:\.\d*)?|\.\d+))"
         r"|m(?P<path_index>\d+)\.P(?P<path_slot>[0-7])\s*=\s*m(?P<path_destination>\d+)"
         r"|m(?P<description_index>\d+)\.D(?P<description_slot>[0-7])\s*=\s*(?P<description_bits>\d+)"
         r"|(?P<angles>m(?P<angle_index>\d+)\.rj_angles\s*=\s*'\s*"
@@ -231,40 +233,30 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
         raise BotFileError(
             f"custom_marker_start is {custom_start}, but the BSP provides {len(markers)} Frogbot entity markers"
         )
-    if custom_positions and custom_start is None:
+    if declared_start is not None and int(declared_start.group(1)) != len(markers) + 1:
+        raise BotFileError(
+            f"custom markers start at m{declared_start.group(1)}, "
+            f"but the BSP provides {len(markers)} Frogbot entity markers"
+        )
+    if custom_positions and custom_start is None and declared_start is None:
         ignored.add("missing custom_marker_start for custom markers")
-    if marker_positions:
-        entity_count = len(markers)
-        highest = max(marker_positions)
-        if sorted(marker_positions) != list(range(1, highest + 1)):
-            raise BotFileError("MarkerInfo indices are not contiguous starting at 1")
-        if highest != len(markers) + len(custom_positions):
+    entity_count = len(markers)
+    markers.extend({
+        "index": entity_count + index + 1, "position": position, "classname": "marker",
+        "custom": True, "zone": 0, "goal": 0, "flags": "", "paths": [],
+        "position_estimated": False, "type_bits": 0,
+    } for index, position in enumerate(custom_positions))
+    for index, (classname, position) in sorted(marker_positions.items()):
+        if not 1 <= index <= len(markers):
             raise BotFileError(
-                f"MarkerInfo has {highest} markers, but the BSP and N() statements provide "
-                f"{len(markers) + len(custom_positions)}"
+                f"MarkerInfo references marker {index}, but the BSP and N() statements provide {len(markers)}"
             )
-        for index, (classname, position) in sorted(marker_positions.items()):
-            marker = markers[index - 1] if index <= len(markers) else None
-            if marker is None:
-                marker = {
-                    "index": index, "position": custom_positions[index - entity_count - 1],
-                    "classname": classname, "custom": True,
-                    "zone": 0, "goal": 0, "flags": "", "paths": [], "position_estimated": False,
-                    "type_bits": 0,
-                }
-                markers.append(marker)
-            else:
-                marker["position"] = position
-                marker["classname"] = classname
-    else:
-        markers.extend({
-            "index": len(markers) + index + 1, "position": position, "classname": "marker",
-            "custom": True, "zone": 0, "goal": 0, "flags": "", "paths": [],
-            "position_estimated": False, "type_bits": 0,
-        } for index, position in enumerate(custom_positions))
-
-    if len(custom_positions) != len(markers) - sum(not marker["custom"] for marker in markers):
-        raise BotFileError("MarkerInfo custom marker count does not match the N() statements")
+        marker = markers[index - 1]
+        if (classname == "marker") != marker["custom"]:
+            raise BotFileError(f"MarkerInfo marker {index} does not match the BSP entity/custom marker boundary")
+        marker["classname"] = classname
+        if not marker["custom"]:
+            marker["position"] = position
 
     paths: dict[tuple[int, int], dict[str, Any]] = {}
     marker_angles: dict[int, list[float]] = {}
@@ -286,6 +278,13 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
                 raise BotFileError(f"type assignment references missing marker {index}")
             markers[index - 1]["type_bits"] = bits
             markers[index - 1]["flags"] = "".join(letter for bit, letter in _MARKER_FLAG_BITS if bits & bit)
+        elif kind == "view_index":
+            index, offset = int(groups["view_index"]), float(groups["view_value"])
+            if not 1 <= index <= len(markers):
+                raise BotFileError(f"view offset references missing marker {index}")
+            if not math.isfinite(offset):
+                raise BotFileError(f"view offset for marker {index} must be finite")
+            markers[index - 1]["view_offset"] = offset
         elif kind == "path_index":
             index = int(groups["path_index"])
             slot = int(groups["path_slot"])

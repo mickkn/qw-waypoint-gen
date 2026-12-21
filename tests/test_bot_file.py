@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -133,3 +135,85 @@ def test_frogbot_qc_rejects_mismatched_entity_marker_start(tmp_path: Path, colli
     qc.write_text("void() map_test = { custom_marker_start=99; LSQ(); };", encoding="utf-8")
     with pytest.raises(BotFileError, match="custom_marker_start"):
         load_frogbot_qc(bsp, qc)
+
+
+def test_sparse_marker_info_keeps_bsp_and_custom_indices(tmp_path: Path, collision_bsp: bytes) -> None:
+    bsp, qc = tmp_path / "test.bsp", tmp_path / "map_test.qc"
+    bsp.write_bytes(collision_bsp)
+    qc.write_text(
+        "// custom markers start at m3\n"
+        "void() map_test = { N(10,20,30); N(40,50,60); LSQ(); "
+        "Z1(m1); Z1(m2); Z1(m3); Z1(m4); "
+        "m1.view_ofs_z=9; m1.P3=m3; m3.P0=m1; };\n"
+        "/* MarkerInfo\nm2 weapon_rocketlauncher 64 0 24;\n"
+        "m4 marker 99 99 99;\n*/",
+        encoding="utf-8",
+    )
+    data = load_frogbot_qc(bsp, qc)
+    markers = data["markers"]
+    assert len(markers) == 4
+    assert markers[0]["classname"] == "info_player_deathmatch"
+    assert markers[0]["view_offset"] == 9
+    assert markers[0]["paths"] == [{"slot": 3, "flags": "", "to": 3}]
+    assert markers[2]["position"] == [10, 20, 30]
+    assert markers[3]["position"] == [40, 50, 60]
+    assert not data["ignored_commands"]
+
+    qc.write_text(qc.read_text(encoding="utf-8").replace("start at m3", "start at m4"), encoding="utf-8")
+    with pytest.raises(BotFileError, match="custom markers start at m4"):
+        load_frogbot_qc(bsp, qc)
+
+
+def test_sparse_marker_info_rejects_out_of_range_entries(tmp_path: Path, collision_bsp: bytes) -> None:
+    bsp, qc = tmp_path / "test.bsp", tmp_path / "map_test.qc"
+    bsp.write_bytes(collision_bsp)
+    qc.write_text(
+        "void() map_test = { custom_marker_start=3; N(1,2,3); LSQ(); };\n"
+        "/* MarkerInfo\nm4 marker 1 2 3;\n*/",
+        encoding="utf-8",
+    )
+    with pytest.raises(BotFileError, match="MarkerInfo references marker 4"):
+        load_frogbot_qc(bsp, qc)
+
+
+def test_aerowalk_qc_loads_sparse_marker_info(monkeypatch: pytest.MonkeyPatch) -> None:
+    qc = Path(__file__).resolve().parents[1] / "map_aerowalk.qc"
+    if not qc.is_file():
+        pytest.skip("Optional local Aerowalk QC fixture is not available")
+    entities = [{
+        "index": index, "position": [index, 0, 0], "classname": "entity",
+        "custom": False, "zone": 0, "goal": 0, "flags": "", "paths": [], "position_estimated": True,
+    } for index in range(1, 50)]
+    monkeypatch.setattr("qw_waypoint_gen.nav.bot_file._entity_waypoints", lambda _: (None, entities))
+    data = load_frogbot_qc(Path("aerowalk.bsp"), qc)
+    assert len(data["markers"]) == 98
+    assert data["markers"][9]["position"] == [10, 0, 0]
+    assert data["markers"][2]["view_offset"] == 9
+    assert data["markers"][49]["position"] == [129, 6, 248]
+    assert not data["ignored_commands"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_frogbot_editor_export_preserves_view_offset(tmp_path: Path, collision_bsp: bytes) -> None:
+    editor = Path(__file__).resolve().parents[1] / "qw_waypoint_gen" / "heatmap" / "vendor" / "waypoint-editor.js"
+    script = """
+const fs = require("fs");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("  function exportFrogbotQC()");
+const end = source.indexOf("  function warnings()", start);
+const make = new Function("waypoints", "data", "knownPathBits", "pathFlagBits", "roundCoordinate",
+  source.slice(start, end) + "; return exportFrogbotQC();");
+const waypoints = [{index: 1, classname: "entity", custom: false, position: [1,2,3],
+  zone: 0, goal: 0, type_bits: 0, view_offset: 9, paths: []},
+  {index: 2, classname: "entity", custom: false, position: [4,5,6],
+  zone: 0, goal: 0, type_bits: 0, paths: []}];
+process.stdout.write(make(waypoints, {report: {map: "test"}}, 0, {}, Math.round));
+"""
+    result = subprocess.run(
+        ["node", "-e", script, str(editor)], capture_output=True, text=True, check=True, timeout=10,
+    )
+    assert "m1.view_ofs_z=9;" in result.stdout
+    bsp, qc = tmp_path / "test.bsp", tmp_path / "map_test.qc"
+    bsp.write_bytes(collision_bsp)
+    qc.write_text(result.stdout, encoding="utf-8")
+    assert load_frogbot_qc(bsp, qc)["markers"][0]["view_offset"] == 9

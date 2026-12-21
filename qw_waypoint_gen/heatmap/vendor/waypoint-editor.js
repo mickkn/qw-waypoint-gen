@@ -281,7 +281,9 @@
     const goals = waypoints.filter(marker => marker.goal).map(marker => `G${marker.goal}(m${marker.index});`);
     const types = waypoints.filter(marker => marker.type_bits)
       .map(marker => `m${marker.index}.T=${marker.type_bits};`);
-    for (const statements of [zones, goals, types]) {
+    const offsets = waypoints.filter(marker => marker.view_offset !== undefined)
+      .map(marker => `m${marker.index}.view_ofs_z=${marker.view_offset};`);
+    for (const statements of [zones, goals, types, offsets]) {
       for (let i = 0; i < statements.length; i += 8) lines.push(statements.slice(i, i + 8).join(""));
     }
     const paths = [], descriptions = [], angles = [];
