@@ -8,11 +8,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Collapsing view controls now hides the entire viewer header section; the
+  workshop header shows the map currently open.
+- Refined the web workshop and viewer controls with compact grouped menus,
+  a Quake-inspired iron and bronze palette, and expandable editor guidance.
 - Web generation options start checked; route exports use the matching BSP's
   conventional `.bot` or Frogbot `.qc` name instead of the uploaded file name.
 
 ### Added
 
+- Added descriptive hover tooltips to workshop, viewer and waypoint editor buttons.
 - **Web generation progress**: show live phases and per-step marker and link
   progress while the waypoint graph and viewer are being prepared.
 - **FBCA-style QC import**: open legacy vector-literal waypoints and convert

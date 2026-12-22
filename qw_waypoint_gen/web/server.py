@@ -245,7 +245,7 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             sum(len(marker.paths) for marker in result.markers), result.island_markers_removed,
         )
         if stream:
-            html = render_heatmap(report, map_surfaces(bsp_path))
+            html = render_heatmap(report, map_surfaces(bsp_path), embedded=True)
             self._generation_event({"type": "complete", "html": html})
         else:
             self._html(report, bsp_path)
@@ -300,7 +300,7 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
         self._json(HTTPStatus.OK, {"filename": filename, "contents": text, "warnings": warnings})
 
     def _html(self, report: dict[str, Any], bsp_path: Path) -> None:
-        html = render_heatmap(report, map_surfaces(bsp_path))
+        html = render_heatmap(report, map_surfaces(bsp_path), embedded=True)
         self._send(HTTPStatus.OK, html.encode("utf-8"), "text/html; charset=utf-8")
 
     @staticmethod

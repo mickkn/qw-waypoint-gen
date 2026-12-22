@@ -5,72 +5,115 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QuakeWorld Waypoint Workshop</title>
 <style>
-:root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #0e141c; color: #e5edf5; }
+:root {
+  color-scheme: dark; font: 13px/1.4 "Segoe UI", system-ui, sans-serif;
+  background: #15130f; color: #eee2d0; --accent: #d3a869; --border: #504337;
+}
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
-header, .map-tools { padding: 14px 20px; background: #151f2b; border-bottom: 1px solid #334455; }
-h1 { margin: 0; font-size: 20px; }
-.map-tools > summary { cursor: pointer; font-weight: 600; }
-.map-tools[open] > summary { margin-bottom: 12px; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
-label { display: grid; gap: 4px; color: #b9c9d8; font-size: 12px; }
-select, input, button { font: inherit; color: inherit; background: #101923; border: 1px solid #3b5063; border-radius: 6px; padding: 8px 10px; }
-button { cursor: pointer; background: #214456; border-color: #3e7188; font-weight: 600; }
-button:hover { background: #2c5b70; }
+header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; background: #211b17; border-bottom: 1px solid var(--border); }
+.brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid #8a6641; border-radius: 5px; background: #35281e; color: var(--accent); font-weight: 800; font-size: 12px; letter-spacing: -.05em; }
+h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: .01em; }
+.brand-subtitle { color: #c1ad94; font-size: 11px; }
+.active-map { margin-left: auto; min-width: 0; color: #e5c494; font-weight: 650; overflow-wrap: anywhere; text-align: right; }
+.map-tools { padding: 10px 18px; background: #29231e; border-bottom: 1px solid var(--border); }
+.map-tools > summary { cursor: pointer; font-weight: 650; color: #eee2d0; }
+.map-tools[open] > summary { margin-bottom: 10px; }
+.toolbar { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(290px, 1fr); gap: 8px; }
+.tool-card { min-width: 0; padding: 10px 12px; border: 1px solid #504337; border-radius: 6px; background: #201b17; }
+.tool-card h2 { margin: 0 0 8px; color: #d6ba90; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.fields > label { min-width: 0; }
+.map-field { flex: 2 1 190px; }
+.format-field { flex: 1 1 130px; }
+.number-field { flex: 0 1 100px; }
+.file-field { flex: 1 1 190px; }
+.target-field { flex: 1 1 120px; }
+label { display: grid; gap: 4px; color: #d3c3ae; font-size: 11px; font-weight: 600; }
+select, input, button { min-width: 0; min-height: 32px; font: inherit; color: inherit; background: #171410; border: 1px solid #5b4b3b; border-radius: 4px; padding: 5px 8px; }
+label > select, label > input:not([type="checkbox"]) { width: 100%; }
+input[type="file"] { max-width: 100%; color: #d3c3ae; font-size: 11px; }
+input[type="file"]::file-selector-button { margin: -2px 8px -2px -5px; padding: 4px 8px; color: #eee2d0; background: #49392b; border: 0; border-radius: 3px; cursor: pointer; }
+button { cursor: pointer; background: #49392b; border-color: #70563d; font-weight: 650; white-space: nowrap; }
+button:hover:not(:disabled) { background: #604b36; border-color: #a3835a; }
 button:disabled { opacity: .55; cursor: wait; }
-input[type="checkbox"] { accent-color: #63d4df; }
-.check { display: flex; align-items: center; min-height: 38px; gap: 7px; }
-#status { flex: 1 1 100%; min-height: 1.5em; color: #a9bac9; }
-#status.error { color: #ff9a8d; }
-#generation-progress { flex: 1 1 100%; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="checkbox"] { min-height: 0; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.options { display: flex; flex-wrap: wrap; gap: 5px; margin: 9px 0 7px; }
+.check { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #514335; border-radius: 4px; background: #302820; color: #e2d3bd; font-size: 11px; font-weight: 500; cursor: pointer; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#generate { color: #20160c; background: var(--accent); border-color: var(--accent); }
+#generate:hover:not(:disabled) { background: #e6c18b; }
+.route-row + .route-row { margin-top: 8px; }
+#status { grid-column: 1 / -1; min-height: 1.5em; color: #d0bea5; }
+#status.error { color: #ffa99d; }
+#generation-progress { grid-column: 1 / -1; }
 #generation-progress[hidden] { display: none; }
-#generation-progress progress { display: block; width: min(100%, 420px); accent-color: #63d4df; }
+#generation-progress progress { display: block; width: min(100%, 420px); accent-color: var(--accent); }
 main { min-height: 0; }
-iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px; background: #0e141c; }
-.hint { color: #91a4b5; font-size: 12px; max-width: 280px; }
-@media (max-width: 650px) {
-  .toolbar { align-items: stretch; }
-  .toolbar > * { flex: 1 1 100%; }
-  .check { flex: 1 1 45%; }
+iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px; background: #15130f; }
+.hint { color: #c1ad94; font-size: 11px; font-weight: 400; }
+@media (max-width: 850px) { .toolbar { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 500px) {
+  header, .map-tools { padding-left: 12px; padding-right: 12px; }
+  .number-field { flex: 1 1 90px; }
+  .fields > button { flex: 1 1 auto; }
+  .check { flex: 1 1 44%; }
 }
 </style>
 </head>
 <body>
-<header><h1>QuakeWorld Waypoint Workshop</h1></header>
+<header><span class="brand-mark" aria-hidden="true">QW</span><div><h1>QuakeWorld Waypoint Workshop</h1><div class="brand-subtitle">Map tools &amp; route editor</div></div><div id="active-map" class="active-map" aria-live="polite"></div></header>
 <details class="map-tools" open>
 <summary>Map and waypoint tools</summary>
 <section class="toolbar" aria-label="Waypoint tools">
-  <label>Map
+ <section class="tool-card" aria-labelledby="generation-heading">
+  <h2 id="generation-heading">Generate waypoints</h2>
+  <div class="fields">
+  <label class="map-field">Map
     <select id="map"><option value="">Loading maps…</option></select>
   </label>
-  <label>Output format
+  <label class="format-field">Output format
     <select id="format"><option value="ktx">KTX (.bot)</option><option value="frogbot">Frogbot (.qc)</option></select>
   </label>
-  <label>Grid spacing
+  <label class="number-field">Grid spacing
     <input id="grid" type="number" min="16" max="1024" step="16" value="128">
   </label>
-  <label>Link distance
+  <label class="number-field">Link distance
     <input id="link-distance" type="number" min="64" max="2048" step="16" value="400">
   </label>
+  </div>
+  <div class="options" aria-label="Generation options">
   <label class="check"><input id="rocket-jumps" type="checkbox" checked> Rocket jumps</label>
   <label class="check"><input id="center-markers" type="checkbox" checked> Center markers</label>
   <label class="check"><input id="sparse-paths" type="checkbox" checked> Fewer redundant links (experimental)</label>
   <label class="check"><input id="remove-islands" type="checkbox" checked> Remove custom-only islands</label>
   <label class="check"><input id="route-backbone" type="checkbox" checked> Route backbone (experimental)</label>
   <label class="check"><input id="corridor-centering" type="checkbox" checked> Center corridors (experimental)</label>
-  <span class="hint">Center corridors takes precedence over Center markers; Route backbone takes precedence over Fewer redundant links.</span>
-  <button id="generate" type="button">Generate waypoints</button>
-  <label>Or upload a route
+  </div>
+  <div class="actions">
+    <button id="generate" type="button" title="Generate waypoints for the selected map using these settings.">Generate waypoints</button>
+    <span class="hint">Corridor centering overrides basic centering; route backbone overrides fewer redundant links.</span>
+  </div>
+ </section>
+ <section class="tool-card" aria-labelledby="routes-heading">
+  <h2 id="routes-heading">Existing routes</h2>
+  <div class="fields route-row">
+  <label class="file-field">Open route in editor
     <input id="route" type="file" accept=".bot,.qc">
   </label>
-  <label>Convert a route (.bot ↔ .qc)
+  </div>
+  <div class="fields route-row">
+  <label class="file-field">Convert a route (.bot ↔ .qc)
     <input id="convert-route" type="file" accept=".bot,.qc">
   </label>
-  <label>Conversion target
+  <label class="target-field">Conversion target
     <select id="convert-target"><option value="">Automatic</option><option value="ktx">KTX (.bot)</option><option value="frogbot">Frogbot (.qc)</option></select>
   </label>
-  <button id="convert" type="button">Convert and download</button>
-  <span class="hint">Generated and edited routes download to your browser; the mounted maps folder is never modified.</span>
+  <button id="convert" type="button" title="Convert the selected route for the chosen map and download the result.">Convert and download</button>
+  </div>
+  <p class="hint">Downloads go to your browser; the mounted maps folder is never modified.</p>
+ </section>
   <div id="generation-progress" hidden>
     <label for="generation-bar">Current generation step (not overall progress)</label>
     <progress id="generation-bar" aria-describedby="status"></progress>
@@ -84,6 +127,7 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
 const mapSelect = document.getElementById("map");
 const routeInput = document.getElementById("route");
 const frame = document.getElementById("workspace");
+const activeMap = document.getElementById("active-map");
 const status = document.getElementById("status");
 const generationProgress = document.getElementById("generation-progress");
 const generationBar = document.getElementById("generation-bar");
@@ -103,17 +147,19 @@ async function checkResponse(response) {
     throw new Error(message);
   }
 }
-function showPage(blob) {
+function showPage(blob, mapId) {
   if (currentUrl) URL.revokeObjectURL(currentUrl);
   currentUrl = URL.createObjectURL(blob);
   frame.src = currentUrl;
+  const mapName = mapId.split("/").pop().replace(/\.bsp$/i, "");
+  activeMap.textContent = `${mapName} - waypoints`;
   setStatus("Ready. Use the editor panel in the map view; export downloads a new route file.");
 }
-async function responsePage(response) {
+async function responsePage(response, mapId) {
   await checkResponse(response);
-  showPage(await response.blob());
+  showPage(await response.blob(), mapId);
 }
-async function generationResponse(response) {
+async function generationResponse(response, mapId) {
   await checkResponse(response);
   if (!response.body) throw new Error("Generation progress is unavailable in this browser.");
   const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -140,7 +186,7 @@ async function generationResponse(response) {
       else if (event.type === "error") throw new Error(event.message);
       else if (event.type === "complete") {
         if (typeof event.html !== "string") throw new Error("Invalid generation result.");
-        showPage(new Blob([event.html], {type: "text/html;charset=utf-8"}));
+        showPage(new Blob([event.html], {type: "text/html;charset=utf-8"}), mapId);
         completed = true;
       }
     }
@@ -163,6 +209,7 @@ async function loadMaps() {
 }
 document.getElementById("generate").addEventListener("click", async event => {
   if (!mapSelect.value) return setStatus("Choose a map first.", true);
+  const mapId = mapSelect.value;
   const button = event.currentTarget;
   button.disabled = true;
   generationProgress.hidden = false;
@@ -173,7 +220,7 @@ document.getElementById("generate").addEventListener("click", async event => {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
-        map: mapSelect.value,
+        map: mapId,
         format: document.getElementById("format").value,
         rocket_jumps: document.getElementById("rocket-jumps").checked,
         center_markers: document.getElementById("center-markers").checked,
@@ -185,7 +232,7 @@ document.getElementById("generate").addEventListener("click", async event => {
         link_distance: Number(document.getElementById("link-distance").value),
       }),
     });
-    await generationResponse(response);
+    await generationResponse(response, mapId);
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -201,14 +248,15 @@ routeInput.addEventListener("change", async () => {
     routeInput.value = "";
     return;
   }
+  const mapId = mapSelect.value;
   setStatus(`Loading ${file.name}…`);
   try {
     const response = await fetch("/api/visualize", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({map: mapSelect.value, filename: file.name, contents: await file.text()}),
+      body: JSON.stringify({map: mapId, filename: file.name, contents: await file.text()}),
     });
-    await responsePage(response);
+    await responsePage(response, mapId);
   } catch (error) {
     setStatus(error.message, true);
   } finally {

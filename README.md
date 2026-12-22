@@ -313,7 +313,9 @@ Select the matching map before generating or uploading a route; `.qc` routes
 need their corresponding BSP to resolve entity marker numbering. The web
 service has no authentication, so expose it only on a trusted network.
 Collapse **Map and waypoint tools** and **View controls** to give the editor
-and map more room; reopen either section to change its settings.
+and map more room; reopen either section to change its settings. The workshop
+header shows the map currently open in the viewer.
+The editor's marker and path sections include expandable guidance for each task.
 To convert a saved route, select its matching map, choose the file under
 **Convert a route**, and select **Convert and download**. If settings cannot be
 represented, the browser lists them and asks for confirmation before producing

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from html.parser import HTMLParser
 from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,24 @@ import pytest
 
 from qw_waypoint_gen.generator import generate_waypoints
 from qw_waypoint_gen.web.server import create_server
+
+
+class ButtonTitles(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.buttons: dict[str, str] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "button":
+            attributes = dict(attrs)
+            self.buttons[attributes.get("id") or ""] = attributes.get("title") or ""
+
+
+def _assert_button_titles(body: bytes, expected: set[str]) -> None:
+    parser = ButtonTitles()
+    parser.feed(body.decode("utf-8"))
+    assert set(parser.buttons) == expected
+    assert all(title.strip() for title in parser.buttons.values())
 
 
 @pytest.fixture
@@ -57,8 +76,10 @@ def test_web_lists_maps_and_serves_editor(web_server) -> None:
         assert f'<input id="{option}" type="checkbox" checked>'.encode() in body
     assert b'id="convert-route"' in body
     assert b'id="convert"' in body
+    assert b'id="active-map"' in body
     assert b'<div id="generation-progress" hidden>' in body
     assert b'<progress id="generation-bar" aria-describedby="status"></progress>' in body
+    _assert_button_titles(body, {"generate", "convert"})
 
     status, _, body = _request(server, "GET", "/api/maps")
     assert status == 200
@@ -85,6 +106,12 @@ def test_generate_waypoints_in_browser(web_server, fmt: str, expected_format: by
     assert b"waypoint-markers" in body
     assert expected_format in body
     assert b'id="editor-export"' in body
+    assert b'<body class="waypoint-only embedded">' in body
+    _assert_button_titles(body, {
+        "mode3d", "mode2d", "reset3d", "editor-new", "editor-add", "editor-pick",
+        "editor-delete", "editor-undo", "editor-validate", "editor-export", "editor-select",
+        "editor-apply", "editor-path-help-toggle", "editor-link", "editor-unlink",
+    })
     assert (maps / "testmap.bsp").read_bytes() == before
     assert list(maps.iterdir()) == [maps / "testmap.bsp"]
 
@@ -129,6 +156,7 @@ def test_generation_stream_reports_live_progress_and_result(web_server) -> None:
             assert any(event.get("message") == "Preparing route and map viewer" for event in events)
             assert events[-1]["type"] == "complete"
             assert 'id="editor-export"' in events[-1]["html"]
+            assert '<body class="waypoint-only embedded">' in events[-1]["html"]
         finally:
             resume.set()
             connection.close()
@@ -259,6 +287,7 @@ def test_upload_qc_and_reject_invalid_map_or_filename(web_server) -> None:
     assert "text/html" in content_type
     assert b'"format":"frogbot"' in body
     assert b"exportFrogbotQC" in body
+    assert b'<body class="waypoint-only embedded">' in body
     assert list(maps.iterdir()) == [maps / "testmap.bsp"]
 
     status, _, body = _request(

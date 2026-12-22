@@ -256,6 +256,21 @@ def test_html_escapes_embedded_data() -> None:
     assert "\\u003c/script\\u003e" in html
 
 
+def test_view_controls_enclose_header_content_and_embedded_title_is_hidden() -> None:
+    report = {"map": "dm6", "cells": [], "cell_size": 64, "waypoint_only": True}
+    standalone = render_heatmap(report, [])
+    embedded = render_heatmap(report, [], embedded=True)
+    header = standalone.split("<header>", 1)[1].split("</header>", 1)[0].strip()
+    assert header.startswith('<details class="view-options" id="view-options" open>')
+    assert header.endswith("</details>")
+    assert '<h1 class="viewer-title">dm6 - waypoints</h1>' in header
+    for element in ('id="detail"', 'id="waypoint-summary"', 'id="route-summary"', 'id="damage-summary"'):
+        assert element in header
+    assert '<body class="waypoint-only">' in standalone
+    assert '<body class="waypoint-only embedded">' in embedded
+    assert ".embedded .viewer-title { display: none; }" in embedded
+
+
 def test_map_surfaces_includes_walls_and_excludes_sky(monkeypatch: pytest.MonkeyPatch) -> None:
     floor = Surface(vertices=[vec3(0, 0, 0), vec3(1, 0, 0), vec3(0, 1, 0)], normal=vec3(0, 0, 1))
     wall = Surface(vertices=[vec3(0, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)], normal=vec3(1, 0, 0))

@@ -8,7 +8,9 @@ from importlib.resources import files
 from typing import Any
 
 
-def render_heatmap(report: dict[str, Any], surfaces: list[dict[str, Any]]) -> str:
+def render_heatmap(
+    report: dict[str, Any], surfaces: list[dict[str, Any]], *, embedded: bool = False
+) -> str:
     """Render portable 2D and 3D views with a selectable height range."""
     data = json.dumps({"report": report, "surfaces": surfaces}, separators=(",", ":"), allow_nan=False)
     data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
@@ -20,7 +22,10 @@ def render_heatmap(report: dict[str, Any], surfaces: list[dict[str, Any]]) -> st
     return (_PAGE.replace("__LICENSE__", license_text).replace("__THREE__", library).replace("__VIEWER__", viewer)
             .replace("__EDITOR__", editor)
             .replace("__TITLE__", html.escape(str(report["map"]))).replace("__DATA__", data)
-            .replace("__BODY_CLASS__", "waypoint-only" if report.get("waypoint_only") else "")
+            .replace("__BODY_CLASS__", " ".join(
+                name for name, enabled in (("waypoint-only", report.get("waypoint_only")), ("embedded", embedded))
+                if enabled
+            ))
             .replace("__VIEW_TITLE__", "waypoints" if report.get("waypoint_only") else "player occupancy"))
 
 
@@ -33,71 +38,75 @@ _PAGE = """<!doctype html>
 <style>
 :root {
   color-scheme: dark;
-  --background: #0e141c;
-  --panel: #151f2b;
-  --panel-raised: #1b2938;
-  --border: #334455;
-  --text: #e5edf5;
-  --muted: #a4b4c5;
-  --accent: #60d3dc;
+  --background: #15130f;
+  --panel: #29231e;
+  --panel-raised: #362d25;
+  --border: #504337;
+  --text: #eee2d0;
+  --muted: #c1ad94;
+  --accent: #d3a869;
 }
 * { box-sizing: border-box; }
 body {
   display: grid; grid-template-rows: auto minmax(360px, 1fr); min-height: 100vh; height: 100vh;
   margin: 0; background: var(--background); color: var(--text);
-  font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+  font: 13px/1.4 "Segoe UI", system-ui, sans-serif;
 }
 header {
-  padding: 16px 20px; background: linear-gradient(145deg, #1a2938, #111b26);
-  border-bottom: 1px solid var(--border); box-shadow: 0 8px 24px #0004;
+  padding: 10px 16px; background: linear-gradient(145deg, #302820, #211b17);
+  border-bottom: 1px solid var(--border);
 }
-h1 { margin: 0 0 8px; font-size: 20px; font-weight: 650; letter-spacing: .01em; }
-p { margin: 8px 0; color: var(--muted); }
-.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.viewer-controls { padding: 10px; border: 1px solid #304252; border-radius: 10px; background: #0f1923a8; }
-.view-options[open] > summary { margin-bottom: 8px; }
-label { display: inline-flex; gap: 7px; align-items: center; color: #c4d2de; font-size: 13px; }
-.viewer-controls label { padding: 3px 5px; }
+h1 { margin: 0 0 6px; font-size: 15px; font-weight: 700; letter-spacing: .01em; }
+.embedded .viewer-title { display: none; }
+p { margin: 6px 0; color: var(--muted); }
+.controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.viewer-controls { padding: 7px; border: 1px solid #504337; border-radius: 6px; background: #201b17; }
+.view-options[open] > summary { margin-bottom: 6px; }
+label { display: inline-flex; gap: 6px; align-items: center; color: #e2d3bd; font-size: 12px; }
+.viewer-controls label { padding: 4px 6px; border-radius: 4px; background: #302820; }
 button, input, select { font: inherit; }
 button, input:not([type="checkbox"]), select {
-  min-height: 34px; border: 1px solid var(--border); border-radius: 6px;
-  background: #111b26; color: var(--text);
+  min-height: 30px; border: 1px solid #5b4b3b; border-radius: 4px;
+  background: #171410; color: var(--text);
 }
-button { padding: 6px 11px; background: #223244; cursor: pointer; font-weight: 600; }
-button:hover:not(:disabled) { background: #30475b; border-color: #668299; }
-button:active:not(:disabled) { background: #192b3a; }
-button[aria-pressed="true"] { color: #081c21; background: var(--accent); border-color: var(--accent); }
+button { padding: 5px 9px; background: #49392b; cursor: pointer; font-weight: 600; }
+button:hover:not(:disabled) { background: #604b36; border-color: #a3835a; }
+button:active:not(:disabled) { background: #35281e; }
+button[aria-pressed="true"] { color: #20160c; background: var(--accent); border-color: var(--accent); }
 button:disabled, input:disabled, select:disabled { opacity: .48; cursor: not-allowed; }
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
-input:not([type="checkbox"]), select { padding: 5px 8px; }
-input[type="number"] { width: 94px; }
-input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+input:not([type="checkbox"]), select { padding: 4px 7px; }
+input[type="number"] { width: 80px; }
+input[type="checkbox"] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
 .workspace { display: flex; position: relative; min-height: 360px; }
 .map-viewport { flex: 1; min-width: 0; min-height: 0; }
 canvas { display: block; width: 100%; height: 100%; }
 canvas[hidden], [hidden] { display: none !important; }
-#detail { min-height: 20px; color: #d3e2ed; }
+#detail { min-height: 1.4em; color: #d3c3ae; font-size: 12px; }
 #waypoint-summary, #route-summary { font-size: 12px; }
 .waypoint-only .demo-only { display: none; }
 details { color: var(--muted); }
-summary { cursor: pointer; color: #d4e5ef; font-weight: 600; }
-header > details.demo-only { margin-top: 6px; }
+summary { cursor: pointer; color: #eee2d0; font-weight: 600; }
+.view-options > details.demo-only { margin-top: 6px; }
 #editor {
-  flex: 0 0 150px; align-self: stretch; overflow-y: auto;
+  flex: 0 0 130px; align-self: stretch; overflow-y: auto;
   border-right: 1px solid var(--border); background: var(--panel);
 }
-#editor[open] { flex-basis: 340px; }
-#editor > summary { position: sticky; top: 0; z-index: 1; padding: 12px 14px; color: var(--text); background: var(--panel); }
+#editor[open] { flex-basis: 320px; }
+#editor > summary { position: sticky; top: 0; z-index: 1; padding: 10px 12px; color: var(--text); background: var(--panel); }
 #editor[open] > summary { border-bottom: 1px solid var(--border); }
-.editor-content { padding: 4px 14px 12px; }
-.editor-intro { font-size: 12px; }
-.editor-section { margin-top: 10px; padding: 10px; border: 1px solid #2b3c4d; border-radius: 8px; background: #111b26; }
-.editor-section h2 { margin: 0 0 8px; color: #92a9ba; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
-#editor .controls { gap: 8px; }
-#editor input[type="number"] { width: 76px; }
-#editor input[type="text"] { width: 82px; }
+.editor-content { padding: 6px 10px 12px; }
+.editor-intro { font-size: 11px; line-height: 1.4; }
+.editor-section { margin-top: 8px; padding: 9px; border: 1px solid #504337; border-radius: 6px; background: #201b17; }
+.editor-section h2 { margin: 0 0 7px; color: #d6ba90; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+.editor-help { margin: 0 0 7px; font-size: 11px; }
+.editor-help summary { color: #d0bea5; font-weight: 500; }
+.editor-help p { margin: 5px 0; }
+#editor .controls { gap: 6px; }
+#editor input[type="number"] { width: 70px; }
+#editor input[type="text"] { width: 76px; }
 #editor .info-button {
   min-width: 24px; min-height: 24px; padding: 0; border-radius: 50%;
   color: var(--accent); font-size: 13px;
@@ -106,21 +115,21 @@ header > details.demo-only { margin-top: 6px; }
 .flag-help p, .flag-help ul { margin: 0 0 8px; font-size: 12px; }
 .flag-help ul { padding-left: 18px; }
 .flag-help p:last-child { margin-bottom: 0; }
-#editor-export { color: #082025; background: var(--accent); border-color: var(--accent); }
-#editor-export:hover:not(:disabled) { background: #8be5eb; }
+#editor-export { color: #20160c; background: var(--accent); border-color: var(--accent); }
+#editor-export:hover:not(:disabled) { background: #e6c18b; }
 #editor-delete, #editor-unlink { color: #ffc2bf; }
 #editor-status {
   position: sticky; bottom: 0; margin-bottom: 0; padding: 8px; border-radius: 6px;
-  color: #ffcd7a; background: #1b2938; white-space: pre-wrap;
+  color: #ffcd7a; background: var(--panel-raised); white-space: pre-wrap;
 }
 #editor-status:empty { display: none; }
 @media (max-width: 700px) {
   #editor { position: absolute; top: 0; left: 0; z-index: 2; max-height: 100%; box-shadow: 0 4px 16px #0008; }
-  #editor[open] { width: min(340px, 75%); }
+  #editor[open] { width: min(320px, 85%); }
 }
 @media (max-width: 600px) {
   body { grid-template-rows: auto minmax(320px, 1fr); }
-  header { padding: 12px; }
+  header { padding: 10px 12px; }
   .viewer-controls { gap: 6px; }
   .editor-content { padding: 4px 10px 10px; }
   .workspace { min-height: 320px; }
@@ -129,14 +138,14 @@ header > details.demo-only { margin-top: 6px; }
 </head>
 <body class="__BODY_CLASS__">
 <header>
-<h1>__TITLE__ - __VIEW_TITLE__</h1>
-<p class="demo-only">Alive-player time, not necessarily journeys. Brighter means more time; airborne positions are included.</p>
 <details class="view-options" id="view-options" open>
 <summary>View controls</summary>
+<h1 class="viewer-title">__TITLE__ - __VIEW_TITLE__</h1>
+<p class="demo-only">Alive-player time, not necessarily journeys. Brighter means more time; airborne positions are included.</p>
 <div class="controls viewer-controls">
-<button id="mode3d" type="button" aria-pressed="true">3D view</button>
-<button id="mode2d" type="button" aria-pressed="false">Top-down view</button>
-<button id="reset3d" type="button">Reset camera</button>
+<button id="mode3d" type="button" aria-pressed="true" title="Switch to the interactive 3D map view.">3D view</button>
+<button id="mode2d" type="button" aria-pressed="false" title="Switch to the top-down map view.">Top-down view</button>
+<button id="reset3d" type="button" title="Reset the 3D camera to its initial position.">Reset camera</button>
 <label id="geometry-control"><input id="show-geometry" type="checkbox" checked> Map geometry</label>
 <label class="demo-only"><input id="show-heat" type="checkbox" checked> Occupancy</label>
 <label class="demo-only"><input id="show-routes" type="checkbox" checked> Player routes</label>
@@ -156,13 +165,13 @@ header > details.demo-only { margin-top: 6px; }
 <span class="demo-only">Low <span style="color:#36a9ff">&#9632;</span>
 <span style="color:#ffdc38">&#9632;</span> <span style="color:#ff4e21">&#9632;</span> High</span>
 </div>
-</details>
 <p id="detail">3D: drag to orbit, right-drag to pan, scroll to zoom, click a point for details.</p>
 <p id="waypoint-summary" hidden></p>
 <p class="demo-only" id="route-summary"></p>
 <details class="demo-only"><summary>Player route colors</summary><div id="route-legend"></div></details>
 <details class="demo-only"><summary id="jump-summary"></summary><p id="jump-status"></p><ul id="jump-list"></ul></details>
 <details class="demo-only"><summary id="damage-summary">Self-damage</summary><p id="damage-status"></p><ul id="damage-list"></ul></details>
+</details>
 </header>
 <main class="workspace">
 <details id="editor" hidden>
@@ -171,48 +180,54 @@ header > details.demo-only { margin-top: 6px; }
 <p class="editor-intro">Changes stay in this page until exported. Coordinates are player origins. Changes are not collision-tested.</p>
 <section class="editor-section">
 <h2>Actions</h2>
+<details class="editor-help"><summary>Using marker actions</summary>
 <p class="editor-intro">Select a marker in either view. To add one by coordinates without moving the selection,
 first choose New marker coordinates; or place it on a visible 3D floor.
 Only custom markers can be moved or deleted; deleting one also removes incoming paths.</p>
+</details>
 <div class="controls">
-<button id="editor-new" type="button">New marker coordinates</button>
-<button id="editor-add" type="button">Add marker at coordinates</button>
-<button id="editor-pick" type="button">Place on 3D floor</button>
-<button id="editor-delete" type="button">Delete selected</button>
-<button id="editor-undo" type="button">Undo</button>
-<button id="editor-validate" type="button">Check route</button>
-<button id="editor-export" type="button">Export route</button>
+<button id="editor-new" type="button" title="Deselect the current marker before entering coordinates for a new one.">New marker coordinates</button>
+<button id="editor-add" type="button" title="Add a custom marker at the entered X, Y and Z coordinates.">Add marker at coordinates</button>
+<button id="editor-pick" type="button" title="Toggle floor placement, then click a visible 3D floor to add a marker.">Place on 3D floor</button>
+<button id="editor-delete" type="button" title="Delete the selected custom marker and its incoming paths.">Delete selected</button>
+<button id="editor-undo" type="button" title="Undo the most recent marker or path edit.">Undo</button>
+<button id="editor-validate" type="button" title="Check route structure and limits; movement and collision are not tested.">Check route</button>
+<button id="editor-export" type="button" title="Download the edited route in its current waypoint format.">Export route</button>
 </div>
 </section>
 <section class="editor-section">
 <h2>Selected marker</h2>
+<details class="editor-help"><summary>Editing marker settings</summary>
 <p class="editor-intro">Click a marker or enter its number. A custom marker moves when you finish editing a coordinate.
 Change its zone, goal or marker flags and use Apply marker settings.</p>
+</details>
 <div class="controls">
 <label>Marker # <input id="editor-select-index" type="number" min="1" step="1"></label>
-<button id="editor-select" type="button">Select marker</button>
+<button id="editor-select" type="button" title="Select the marker with the entered number.">Select marker</button>
 <label>X <input id="editor-x" type="number" step="1"></label>
 <label>Y <input id="editor-y" type="number" step="1"></label>
 <label>Z <input id="editor-z" type="number" step="1"></label>
 <label>Zone <input id="editor-zone" type="number" min="0" max="24" step="1"></label>
 <label>Goal <input id="editor-goal" type="number" min="0" max="24" step="1"></label>
 <label>Marker flags <input id="editor-flags" type="text" size="7"></label>
-<button id="editor-apply" type="button">Apply marker settings</button>
+<button id="editor-apply" type="button" title="Save the entered zone, goal and marker flags for the selected marker.">Apply marker settings</button>
 </div>
 </section>
 <section class="editor-section">
 <h2>Outgoing path</h2>
+<details class="editor-help"><summary>Connecting markers</summary>
 <p class="editor-intro">Select the source, then <strong>Shift-click</strong> a marker in either view to choose the
 destination, or enter its marker number. Click Add/update path to save the one-way connection from source
 to destination, or Remove path to delete it. Shift-click loads existing path flags or clears them for a new path;
 when entering a number manually, check the flags yourself. Paths are not movement-tested.</p>
+</details>
 <div class="controls">
 <label>Destination # <input id="editor-destination" type="number" min="1" step="1"></label>
 <label>Path flags <input id="editor-path-flags" type="text" size="7"></label>
 <button id="editor-path-help-toggle" class="info-button" type="button" aria-label="Show path flag help"
-  aria-expanded="false" aria-controls="editor-path-help">i</button>
-<button id="editor-link" type="button">Add/update path</button>
-<button id="editor-unlink" type="button">Remove path</button>
+  aria-expanded="false" aria-controls="editor-path-help" title="Show or hide explanations of path flags.">i</button>
+<button id="editor-link" type="button" title="Add or update a one-way path from the selected marker to the destination.">Add/update path</button>
+<button id="editor-unlink" type="button" title="Remove the one-way path from the selected marker to the destination.">Remove path</button>
 </div>
 <div id="editor-path-help" class="flag-help" hidden>
 <p>Leave empty for no flags, or combine these lowercase letters:</p>

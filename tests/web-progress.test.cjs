@@ -58,6 +58,7 @@ test("generation displays live phases and loads the completed viewer", async () 
   await button.click({currentTarget: button});
   assert.ok(page.statuses.includes("Placing markers…"));
   assert.equal(page.element("workspace").src, "blob:viewer");
+  assert.equal(page.element("active-map").textContent, "test - waypoints");
   assert.match(page.element("status").textContent, /Ready/);
   assert.equal(page.element("generation-progress").hidden, true);
   assert.equal(button.disabled, false);
@@ -134,6 +135,7 @@ test("step progress displays completed work and resets for indeterminate phases"
       return {done: true};
     }})},
   });
+
   const button = page.element("generate");
   const generating = button.click({currentTarget: button});
   await new Promise(resolve => setImmediate(resolve));
@@ -144,4 +146,40 @@ test("step progress displays completed work and resets for indeterminate phases"
   await generating;
   assert.equal(page.element("generation-bar").value, undefined);
   assert.ok(page.statuses.includes("Finalizing paths…"));
+});
+
+test("active map follows the completed generation, not a later selection", async () => {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  let reads = 0;
+  const page = openPage({
+    ok: true, headers: {get: () => "application/x-ndjson"},
+    body: {getReader: () => ({read: async () => {
+      if (reads++ === 0) {
+        await wait;
+        return {value: new TextEncoder().encode('{"type":"complete","html":"<html></html>"}\n'), done: false};
+      }
+      return {done: true};
+    }})},
+  });
+  page.element("map").value = "custom/DM6.bsp";
+  const button = page.element("generate");
+  const generating = button.click({currentTarget: button});
+  page.element("map").value = "other.bsp";
+  release();
+  await generating;
+  assert.equal(page.element("active-map").textContent, "DM6 - waypoints");
+});
+
+test("upload updates the active map only after loading succeeds", async () => {
+  const page = openPage({
+    ok: true, headers: {get: () => "text/html"},
+    blob: async () => new Blob(["<html></html>"]),
+  });
+  page.element("map").value = "custom/e1m2.bsp";
+  const route = page.element("route");
+  route.files = [{name: "route.bot", text: async () => "route contents"}];
+  await route.change();
+  assert.equal(page.element("active-map").textContent, "e1m2 - waypoints");
+  assert.equal(page.element("workspace").src, "blob:viewer");
 });
