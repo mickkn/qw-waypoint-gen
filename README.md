@@ -306,6 +306,9 @@ The service lists `.bsp` files recursively. All generation options are enabled b
 in the web editor; uncheck any option to disable it. When both centering options
 are enabled, corridor centering takes precedence; when both link-simplification
 options are enabled, route backbone takes precedence. CLI defaults are unchanged.
+During generation, the progress bar shows the current step, not overall progress.
+Path classification and reliability testing show completed markers or links;
+steps without a known total show an indeterminate bar.
 Select the matching map before generating or uploading a route; `.qc` routes
 need their corresponding BSP to resolve entity marker numbering. The web
 service has no authentication, so expose it only on a trusted network.

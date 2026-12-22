@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from qw_waypoint_gen.geom.vector import Vec3
 from qw_waypoint_gen.nav.connectivity import largest_region, missing_entries
@@ -31,7 +31,10 @@ _LOG = logging.getLogger(__name__)
 Link = tuple[int, int]
 
 
-def without_stuck_paths(edges: list[NavEdge], navigable: list[Marker], bot: BotRunSimulator) -> list[NavEdge]:
+def without_stuck_paths(
+    edges: list[NavEdge], navigable: list[Marker], bot: BotRunSimulator,
+    progress: Callable[[int, int], None] | None = None,
+) -> list[NavEdge]:
     """Drop the paths a bot gets stuck on.
 
     Paths that fail from the middle of their marker are always dropped. Paths
@@ -42,18 +45,23 @@ def without_stuck_paths(edges: list[NavEdge], navigable: list[Marker], bot: BotR
         edges: Running and jumping paths; JUMP_LEDGE is added where needed.
         navigable: All markers with nav positions.
         bot: Bot movement simulator.
+        progress: Optional callback receiving completed and total candidate links.
 
     Returns:
         list[NavEdge]: The remaining paths, in their original order.
     """
     starts: dict[int, list[Vec3]] = {}
     scores: dict[Link, float] = {}
+    if progress is not None and edges:
+        progress(0, len(edges))
     for count, edge in enumerate(edges, 1):
         if count == 1 or count % 250 == 0 or count == len(edges):
             _LOG.info("Testing path reliability: %d/%d candidate links", count, len(edges))
         if edge.src.index not in starts:
             starts[edge.src.index] = _start_positions(edge.src, navigable, bot)
         scores[edge.link] = _score(edge, starts[edge.src.index], bot)
+        if progress is not None and (count == 1 or count % 250 == 0 or count == len(edges)):
+            progress(count, len(edges))
 
     usable = [e.link for e in edges if scores[e.link] > 0.0]
     reliable = [link for link in usable if scores[link] >= _MIN_RELIABILITY]

@@ -171,6 +171,20 @@ def test_jump_flag_is_added_where_a_bot_has_to_climb_out_of_a_dip(build_bot: Bui
     assert all(edge.flags & D_JUMP_LEDGE for edge in kept)
 
 
+def test_reliability_reports_completed_links(build_bot: BuildBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    bot, _ = build_bot(GROUND)
+    near, far = _marker(1, 0.0, 0.0), _marker(2, 100.0, 0.0)
+    edges = [NavEdge(near, far, MoveResult.WALK, 100.0) for _ in range(251)]
+    processed: list[int] = []
+    samples: list[tuple[int, int, int]] = []
+    monkeypatch.setattr("qw_waypoint_gen.nav.reliability._start_positions", lambda *_: [])
+    monkeypatch.setattr(
+        "qw_waypoint_gen.nav.reliability._score", lambda *_: processed.append(1) or 1.0,
+    )
+    without_stuck_paths(edges, [near, far], bot, lambda done, total: samples.append((done, total, len(processed))))
+    assert samples == [(0, 251, 0), (1, 251, 1), (250, 251, 250), (251, 251, 251)]
+
+
 def test_bot_jumps_a_gap_from_the_edge(build_bot: BuildBot) -> None:
     near = (vec3(-1000.0, -1000.0, -100.0), vec3(100.0, 1000.0, 0.0))
     far = (vec3(260.0, -1000.0, -100.0), vec3(1000.0, 1000.0, 0.0))

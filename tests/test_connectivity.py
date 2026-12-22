@@ -62,6 +62,18 @@ def _marker(index: int, x: float, z: float = 24.0, classname: str = "marker") ->
     return Marker(index=index, classname=classname, info_pos=position, nav_pos=position, is_custom=True)
 
 
+def test_path_classification_reports_completed_markers() -> None:
+    markers = [_marker(index, float(index * 10)) for index in range(1, 28)]
+    samples: list[tuple[str, int, int]] = []
+    build_paths(markers, _ScriptedSim(markers, set()), progress=lambda *sample: samples.append(sample))
+    assert samples == [
+        ("Classifying markers", 0, 27),
+        ("Classifying markers", 1, 27),
+        ("Classifying markers", 25, 27),
+        ("Classifying markers", 27, 27),
+    ]
+
+
 def _ledge_tracer(low: int, high: int, height: float) -> HullTracer:
     """Build a hull that is solid below z=0 for x<0 and below `height` for x>=0.
 

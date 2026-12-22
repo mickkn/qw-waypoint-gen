@@ -22,6 +22,9 @@ input[type="checkbox"] { accent-color: #63d4df; }
 .check { display: flex; align-items: center; min-height: 38px; gap: 7px; }
 #status { flex: 1 1 100%; min-height: 1.5em; color: #a9bac9; }
 #status.error { color: #ff9a8d; }
+#generation-progress { flex: 1 1 100%; }
+#generation-progress[hidden] { display: none; }
+#generation-progress progress { display: block; width: min(100%, 420px); accent-color: #63d4df; }
 main { min-height: 0; }
 iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px; background: #0e141c; }
 .hint { color: #91a4b5; font-size: 12px; max-width: 280px; }
@@ -68,6 +71,10 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
   </label>
   <button id="convert" type="button">Convert and download</button>
   <span class="hint">Generated and edited routes download to your browser; the mounted maps folder is never modified.</span>
+  <div id="generation-progress" hidden>
+    <label for="generation-bar">Current generation step (not overall progress)</label>
+    <progress id="generation-bar" aria-describedby="status"></progress>
+  </div>
   <div id="status" role="status">Choose a map, then generate waypoints or upload a .bot/.qc route to edit.</div>
 </section>
 </details>
@@ -78,12 +85,14 @@ const mapSelect = document.getElementById("map");
 const routeInput = document.getElementById("route");
 const frame = document.getElementById("workspace");
 const status = document.getElementById("status");
+const generationProgress = document.getElementById("generation-progress");
+const generationBar = document.getElementById("generation-bar");
 let currentUrl = null;
 function setStatus(message, failed = false) {
   status.textContent = message;
   status.classList.toggle("error", failed);
 }
-async function responsePage(response) {
+async function checkResponse(response) {
   const type = response.headers.get("Content-Type") || "";
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
@@ -93,11 +102,51 @@ async function responsePage(response) {
     } else if (type.includes("text/plain")) message = await response.text();
     throw new Error(message);
   }
-  const blob = await response.blob();
+}
+function showPage(blob) {
   if (currentUrl) URL.revokeObjectURL(currentUrl);
   currentUrl = URL.createObjectURL(blob);
   frame.src = currentUrl;
   setStatus("Ready. Use the editor panel in the map view; export downloads a new route file.");
+}
+async function responsePage(response) {
+  await checkResponse(response);
+  showPage(await response.blob());
+}
+async function generationResponse(response) {
+  await checkResponse(response);
+  if (!response.body) throw new Error("Generation progress is unavailable in this browser.");
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let pending = "", completed = false;
+  while (true) {
+    const {value, done} = await reader.read();
+    pending += decoder.decode(value, {stream: !done});
+    const lines = pending.split("\n");
+    pending = lines.pop();
+    for (const line of lines) {
+      if (!line) continue;
+      const event = JSON.parse(line);
+      if (event.type === "progress") {
+        if (Number.isInteger(event.done) && Number.isInteger(event.total) &&
+            event.total > 0 && event.done >= 0 && event.done <= event.total) {
+          generationBar.max = event.total;
+          generationBar.value = event.done;
+          setStatus(`${event.message}: ${event.done}/${event.total} (${Math.floor(100 * event.done / event.total)}%)`);
+        } else {
+          generationBar.removeAttribute("value");
+          setStatus(`${event.message}…`);
+        }
+      }
+      else if (event.type === "error") throw new Error(event.message);
+      else if (event.type === "complete") {
+        if (typeof event.html !== "string") throw new Error("Invalid generation result.");
+        showPage(new Blob([event.html], {type: "text/html;charset=utf-8"}));
+        completed = true;
+      }
+    }
+    if (done) break;
+  }
+  if (pending.trim() || !completed) throw new Error("Generation ended before the result was received.");
 }
 async function loadMaps() {
   try {
@@ -116,9 +165,11 @@ document.getElementById("generate").addEventListener("click", async event => {
   if (!mapSelect.value) return setStatus("Choose a map first.", true);
   const button = event.currentTarget;
   button.disabled = true;
+  generationProgress.hidden = false;
+  generationBar.removeAttribute("value");
   setStatus("Generating waypoints… larger maps may take a little while.");
   try {
-    const response = await fetch("/api/generate", {
+    const response = await fetch("/api/generate-stream", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
@@ -134,10 +185,11 @@ document.getElementById("generate").addEventListener("click", async event => {
         link_distance: Number(document.getElementById("link-distance").value),
       }),
     });
-    await responsePage(response);
+    await generationResponse(response);
   } catch (error) {
     setStatus(error.message, true);
   } finally {
+    generationProgress.hidden = true;
     button.disabled = false;
   }
 });

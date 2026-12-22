@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from qw_waypoint_gen.exporters.frogbot_qc import write_frogbot_qc
 from qw_waypoint_gen.exporters.ktx_bot import write_ktx_bot
-from qw_waypoint_gen.generator import GenerationSettings, generate_waypoints
+from qw_waypoint_gen.generator import GenerationResult, GenerationSettings, generate_waypoints
 from qw_waypoint_gen.heatmap.analysis import map_surfaces
 from qw_waypoint_gen.heatmap.viewer import render_heatmap
 from qw_waypoint_gen.nav.bot_file import BotFileError, load_waypoint_file
@@ -66,6 +66,8 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             body = self._read_body()
             if route == "/api/generate":
                 self._generate(body)
+            elif route == "/api/generate-stream":
+                self._generate(body, stream=True)
             elif route == "/api/visualize":
                 self._visualize(body)
             elif route == "/api/convert":
@@ -136,7 +138,7 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("The selected BSP map does not exist")
         return path
 
-    def _generate(self, body: bytes) -> None:
+    def _generate(self, body: bytes, *, stream: bool = False) -> None:
         data = self._json_request(body)
         bsp_path = self._map_path(data.get("map"))
         fmt = data.get("format", "ktx")
@@ -169,9 +171,52 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             settings.corridor_centering,
         )
         try:
-            result = generate_waypoints(bsp_path, settings)
-        finally:
-            self.server.generation_lock.release()
+            try:
+                if stream:
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.end_headers()
+                    self._generation_event({"type": "progress", "message": "Starting generation"})
+                    result = generate_waypoints(
+                        bsp_path, settings,
+                        progress=lambda message: self._generation_event({"type": "progress", "message": message}),
+                        detail_progress=lambda message, done, total: self._generation_event({
+                            "type": "progress", "message": message, "done": done, "total": total,
+                        }),
+                    )
+                else:
+                    result = generate_waypoints(bsp_path, settings)
+            finally:
+                self.server.generation_lock.release()
+            if stream:
+                self._generation_event({"type": "progress", "message": "Preparing route and map viewer"})
+            self._generated_viewer(bsp_path, fmt, settings, result, started, stream=stream)
+        except (BrokenPipeError, ConnectionResetError):
+            _LOG.info("Generation client disconnected map=%r", bsp_path.name)
+        except Exception as exc:
+            if not stream:
+                raise
+            _LOG.exception("Generation failed map=%r", bsp_path.name)
+            if isinstance(exc, (ValueError, TypeError, BspParseError, BotFileError, ZoneAssignmentError, OSError)):
+                message = str(exc)
+            else:
+                message = "The waypoint operation failed"
+            try:
+                self._generation_event({"type": "error", "message": message})
+            except (BrokenPipeError, ConnectionResetError):
+                _LOG.info("Generation client disconnected map=%r", bsp_path.name)
+
+    def _generation_event(self, event: dict[str, str | int]) -> None:
+        self.wfile.write((json.dumps(event, ensure_ascii=True) + "\n").encode("utf-8"))
+        self.wfile.flush()
+
+    def _generated_viewer(
+        self, bsp_path: Path, fmt: str, settings: GenerationSettings, result: GenerationResult,
+        started: float, *, stream: bool
+    ) -> None:
         output_suffix = ".qc" if fmt == "frogbot" else ".bot"
         with tempfile.TemporaryDirectory(prefix="qw-waypoint-gen-") as temp_dir:
             route_path = Path(temp_dir) / f"generated{output_suffix}"
@@ -199,7 +244,11 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             bsp_path.name, time.monotonic() - started, len(result.markers),
             sum(len(marker.paths) for marker in result.markers), result.island_markers_removed,
         )
-        self._html(report, bsp_path)
+        if stream:
+            html = render_heatmap(report, map_surfaces(bsp_path))
+            self._generation_event({"type": "complete", "html": html})
+        else:
+            self._html(report, bsp_path)
         _LOG.info("Viewer ready map=%r elapsed=%.1fs", bsp_path.name, time.monotonic() - started)
 
     def _visualize(self, body: bytes) -> None:

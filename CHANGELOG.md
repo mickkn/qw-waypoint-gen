@@ -13,6 +13,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- **Web generation progress**: show live phases and per-step marker and link
+  progress while the waypoint graph and viewer are being prepared.
 - **FBCA-style QC import**: open legacy vector-literal waypoints and convert
   them to KTX or Frogbot, with compatibility warnings.
 - **Experimental sparse paths**: `--sparse-paths` or the web editor option

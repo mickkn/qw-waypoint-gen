@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,13 +123,20 @@ def _preserves_reachability(before: dict[int, set[int]], after: dict[int, set[in
     return all(index in after and reachable <= after[index] for index, reachable in before.items())
 
 
-def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None = None) -> GenerationResult:
+def generate_waypoints(
+    bsp_path: str | Path,
+    settings: GenerationSettings | None = None,
+    progress: Callable[[str], None] | None = None,
+    detail_progress: Callable[[str, int, int], None] | None = None,
+) -> GenerationResult:
     """Generate a full bot waypoint graph from a compiled BSP.
 
     Args:
         bsp_path: Path to the Quake BSP29 file.
         settings: Optional generation settings; defaults are sensible for
             standard deathmatch maps.
+        progress: Optional callback receiving human-readable generation phases.
+        detail_progress: Optional callback receiving a phase and completed/total work units.
 
     Returns:
         GenerationResult: Markers with paths, zones, and goals assigned.
@@ -136,7 +144,22 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     if settings is None:
         settings = GenerationSettings()
 
+    def stage(message: str) -> None:
+        if progress is not None:
+            progress(message)
+
+    def path_progress(context: str) -> Callable[[str, int, int], None] | None:
+        if detail_progress is None:
+            return None
+
+        def report(message: str, done: int, total: int) -> None:
+            assert detail_progress is not None
+            detail_progress(f"{context}: {message}", done, total)
+
+        return report
+
     bsp_path = Path(bsp_path)
+    stage("Loading map geometry")
     _LOG.info("Loading BSP map=%r", bsp_path.name)
     heatmap = load_heatmap(settings.heatmap, bsp_path.stem) if settings.heatmap is not None else None
     demo_jumps = (
@@ -154,6 +177,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
 
     flight = FlightSimulator(player_tracer, sim)
 
+    stage("Placing markers")
     _LOG.info("Placing entity and custom markers map=%r", bsp_path.name)
     entity_markers = build_entity_markers(bsp, sim)
     pads = build_jump_pads(bsp, entity_markers, sim)
@@ -175,6 +199,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     guided_seed = None
     baseline_custom: list[Marker] = []
     if any(marker.heatmap_adjusted or marker.centered for marker in custom_markers):
+        stage("Building baseline paths for placement comparison")
         _LOG.info("Building baseline paths for placement comparison map=%r", bsp_path.name)
         baseline_custom = build_custom_markers(
             bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers
@@ -187,7 +212,10 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
             base_candidates, sim, link_distance=settings.link_distance, lifts=base_lifts, pads=base_pads, flight=flight,
             sparse_paths=settings.sparse_paths,
             route_backbone=settings.route_backbone,
+            progress=path_progress("Baseline"),
+            stage=lambda message: stage(f"Baseline: {message}"),
         )
+    stage("Building and validating paths")
     _LOG.info("Building and validating paths map=%r", bsp_path.name)
     markers = build_paths(
         candidates,
@@ -198,13 +226,17 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         flight=flight,
         sparse_paths=settings.sparse_paths,
         route_backbone=settings.route_backbone,
+        progress=path_progress("Main route"),
+        stage=lambda message: stage(f"Main route: {message}"),
     )
     heatmap_fallback = False
     centering_fallback = False
     if baseline is not None:
+        stage("Comparing route reachability")
         before = _reachability(baseline, baseline_indices)
         after = _reachability(markers, original_indices)
         if not _preserves_reachability(before, after):
+            stage("Retrying marker placement to preserve reachability")
             _LOG.info("Placement reduced reachability; retrying with fewer adjustments map=%r", bsp_path.name)
             markers = baseline
             heatmap_fallback = any(marker.heatmap_adjusted for marker in custom_markers)
@@ -231,7 +263,10 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
                     retry, sim, link_distance=settings.link_distance, lifts=retry_lifts,
                     pads=retry_pads, flight=flight, sparse_paths=settings.sparse_paths,
                     route_backbone=settings.route_backbone,
+                    progress=path_progress(f"Retry with {count} adjusted markers"),
+                    stage=lambda message: stage(f"Retry: {message}"),
                 )
+                stage("Comparing retry reachability")
                 if _preserves_reachability(before, _reachability(trial, retry_indices)):
                     markers = trial
                     heatmap_fallback = False
@@ -240,6 +275,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
                 count //= 2
     demo_added = 0
     if settings.rocket_jumps or demo_jumps:
+        stage("Simulating rocket jumps")
         _LOG.info("Simulating rocket jumps map=%r", bsp_path.name)
         rockets = RocketJumpSimulator(point_tracer, flight)
         demo_added = add_demo_rocket_jumps(markers, demo_jumps, sim, rockets)
@@ -248,8 +284,10 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         add_rocket_shortcuts(markers, sim, rockets)
     island_markers_removed = 0
     if settings.remove_islands:
+        stage("Removing disconnected marker islands")
         markers, island_markers_removed = remove_custom_islands(markers)
         _LOG.info("Removed %d custom island markers map=%r", island_markers_removed, bsp_path.name)
+    stage("Assigning zones and goals")
     _LOG.info("Assigning zones and goals map=%r", bsp_path.name)
     zone_count = assign_zones(markers)
     goal_count = assign_goals(markers)

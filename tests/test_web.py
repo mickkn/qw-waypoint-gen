@@ -57,6 +57,8 @@ def test_web_lists_maps_and_serves_editor(web_server) -> None:
         assert f'<input id="{option}" type="checkbox" checked>'.encode() in body
     assert b'id="convert-route"' in body
     assert b'id="convert"' in body
+    assert b'<div id="generation-progress" hidden>' in body
+    assert b'<progress id="generation-bar" aria-describedby="status"></progress>' in body
 
     status, _, body = _request(server, "GET", "/api/maps")
     assert status == 200
@@ -85,6 +87,67 @@ def test_generate_waypoints_in_browser(web_server, fmt: str, expected_format: by
     assert b'id="editor-export"' in body
     assert (maps / "testmap.bsp").read_bytes() == before
     assert list(maps.iterdir()) == [maps / "testmap.bsp"]
+
+
+def test_generation_stream_reports_live_progress_and_result(web_server) -> None:
+    server, _ = web_server
+    entered, resume = threading.Event(), threading.Event()
+
+    def paused_generation(path, settings, progress, detail_progress):
+        progress("Test phase")
+        entered.set()
+        if not resume.wait(timeout=10):
+            raise RuntimeError("Test did not resume generation")
+        return generate_waypoints(path, settings, progress=progress, detail_progress=detail_progress)
+
+    connection = HTTPConnection("127.0.0.1", server.server_port, timeout=15)
+    with patch("qw_waypoint_gen.web.server.generate_waypoints", side_effect=paused_generation):
+        try:
+            connection.request(
+                "POST", "/api/generate-stream",
+                body=json.dumps({"map": "testmap.bsp", "rocket_jumps": False}),
+                headers={"Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            assert response.status == 200
+            assert response.getheader("Content-Type").startswith("application/x-ndjson")
+            assert json.loads(response.readline())["message"] == "Starting generation"
+            assert json.loads(response.readline()) == {"type": "progress", "message": "Test phase"}
+            assert entered.wait(timeout=5)
+            status, _, _ = _request(server, "POST", "/api/generate-stream", {"map": "testmap.bsp"})
+            assert status == 429
+            resume.set()
+            events = [json.loads(line) for line in response.read().splitlines()]
+            assert any(event.get("message") == "Placing markers" for event in events)
+            for step in ("Main route: Classifying markers", "Main route: Testing candidate links"):
+                samples = [event for event in events if event.get("message") == step]
+                assert samples
+                assert samples[0]["done"] == 0
+                assert samples[-1]["done"] == samples[-1]["total"] > 0
+                assert [sample["done"] for sample in samples] == sorted(sample["done"] for sample in samples)
+            assert any(event.get("message") == "Main route: Finalizing paths" for event in events)
+            assert any(event.get("message") == "Preparing route and map viewer" for event in events)
+            assert events[-1]["type"] == "complete"
+            assert 'id="editor-export"' in events[-1]["html"]
+        finally:
+            resume.set()
+            connection.close()
+
+
+def test_generation_stream_reports_errors_and_releases_lock(web_server) -> None:
+    server, _ = web_server
+    with patch("qw_waypoint_gen.web.server.generate_waypoints", side_effect=ValueError("Invalid map data")):
+        status, content_type, body = _request(
+            server, "POST", "/api/generate-stream", {"map": "testmap.bsp"}
+        )
+    assert status == 200
+    assert "application/x-ndjson" in content_type
+    events = [json.loads(line) for line in body.splitlines()]
+    assert events[-1] == {"type": "error", "message": "Invalid map data"}
+    assert server.generation_lock.acquire(blocking=False)
+    server.generation_lock.release()
+    status, _, _ = _request(server, "POST", "/api/generate-stream", {"map": "missing.bsp"})
+    assert status == 400
 
 
 def test_generation_logs_stages_and_request_without_payload(web_server, caplog: pytest.LogCaptureFixture) -> None:

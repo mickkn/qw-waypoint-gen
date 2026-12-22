@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from qw_waypoint_gen.nav.backbone import simplify_backbone
 from qw_waypoint_gen.nav.connectivity import escape_hops, find_trap_links, missing_entries
@@ -52,6 +52,8 @@ def build_paths(
     flight: FlightSimulator | None = None,
     sparse_paths: bool = False,
     route_backbone: bool = False,
+    progress: Callable[[str, int, int], None] | None = None,
+    stage: Callable[[str], None] | None = None,
 ) -> list[Marker]:
     """Build the full path graph and fill each marker's P/D slots.
 
@@ -69,6 +71,8 @@ def build_paths(
             without it both are skipped.
         sparse_paths: Remove ordinary walk links with a short two-link walk alternative.
         route_backbone: Experimentally simplify custom markers and ordinary walking links.
+        progress: Optional callback receiving a phase and completed/total work units.
+        stage: Optional callback receiving an indeterminate processing phase.
 
     Returns:
         list[Marker]: Final marker list (isolated customs removed, indices
@@ -76,9 +80,17 @@ def build_paths(
     """
     navigable = [m for m in markers if m.nav_pos is not None and not _is_untouchable(m) and not _in_hazard(m)]
     bot = BotRunSimulator(sim, flight) if flight is not None else None
-    edges = _classify_edges(navigable, sim, link_distance, bot)
+    classify_progress = (
+        (lambda done, total: progress("Classifying markers", done, total)) if progress is not None else None
+    )
+    reliability_progress = (
+        (lambda done, total: progress("Testing candidate links", done, total)) if progress is not None else None
+    )
+    edges = _classify_edges(navigable, sim, link_distance, bot, classify_progress)
     if bot is not None:
-        edges = without_stuck_paths(edges, navigable, bot)
+        edges = without_stuck_paths(edges, navigable, bot, reliability_progress)
+    if stage is not None:
+        stage("Finalizing paths")
     forced_edges = _teleport_edges(markers, sim)
     if flight is not None:
         for pad in pads:
@@ -148,7 +160,8 @@ def _in_hazard(marker: Marker) -> bool:
 
 
 def _classify_edges(
-    navigable: list[Marker], sim: MovementSimulator, link_distance: float, bot: BotRunSimulator | None
+    navigable: list[Marker], sim: MovementSimulator, link_distance: float, bot: BotRunSimulator | None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> list[NavEdge]:
     """Classify moves between each marker and its nearest neighbors.
 
@@ -161,25 +174,29 @@ def _classify_edges(
         sim: Movement simulator.
         link_distance: Maximum link distance.
         bot: Bot movement simulator, if available.
+        progress: Optional callback receiving completed and total markers.
 
     Returns:
         list[NavEdge]: Traversable directed edges.
     """
     edges: list[NavEdge] = []
+    if progress is not None and navigable:
+        progress(0, len(navigable))
     for count, src in enumerate(navigable, 1):
         if count == 1 or count % 25 == 0 or count == len(navigable):
             _LOG.info("Classifying paths: marker %d/%d, %d candidate links", count, len(navigable), len(edges))
-        if "trigger_teleport" == src.classname:
-            continue
-        reach = link_distance * _GAP_REACH if bot is not None else link_distance
-        for dst, distance in _nearest_neighbors(src, navigable, reach):
-            far = distance > link_distance
-            result = MoveResult.BLOCKED if far else sim.classify_move(src.nav_pos, dst.nav_pos)
-            if MoveResult.BLOCKED == result and _bot_gets_there(src, dst, bot, far):
-                result = MoveResult.JUMP
-            if MoveResult.BLOCKED == result:
-                continue
-            edges.append(NavEdge(src=src, dst=dst, result=result, distance=distance))
+        if "trigger_teleport" != src.classname:
+            reach = link_distance * _GAP_REACH if bot is not None else link_distance
+            for dst, distance in _nearest_neighbors(src, navigable, reach):
+                far = distance > link_distance
+                result = MoveResult.BLOCKED if far else sim.classify_move(src.nav_pos, dst.nav_pos)
+                if MoveResult.BLOCKED == result and _bot_gets_there(src, dst, bot, far):
+                    result = MoveResult.JUMP
+                if MoveResult.BLOCKED == result:
+                    continue
+                edges.append(NavEdge(src=src, dst=dst, result=result, distance=distance))
+        if progress is not None and (count == 1 or count % 25 == 0 or count == len(navigable)):
+            progress(count, len(navigable))
     return edges
 
 
