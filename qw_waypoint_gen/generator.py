@@ -57,6 +57,8 @@ class GenerationSettings:
         center_markers: Experimentally center custom markers in constrained walkable space.
         sparse_paths: Experimentally remove redundant ordinary walking links.
         remove_islands: Remove disconnected custom-only islands after adding special paths.
+        route_backbone: Experimentally simplify the generated waypoint graph.
+        corridor_centering: Experimentally center custom markers between corridor walls.
     """
 
     grid: float = 128.0
@@ -69,6 +71,8 @@ class GenerationSettings:
     center_markers: bool = False
     sparse_paths: bool = False
     remove_islands: bool = False
+    route_backbone: bool = False
+    corridor_centering: bool = False
 
 
 @dataclass
@@ -157,6 +161,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     custom_markers = build_custom_markers(
         bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers, heatmap=heatmap,
         center_markers=settings.center_markers,
+        corridor_centering=settings.corridor_centering,
     )
     lifts = build_lifts(bsp, entity_markers)
     candidates = fixed_markers + custom_markers
@@ -181,6 +186,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         baseline = build_paths(
             base_candidates, sim, link_distance=settings.link_distance, lifts=base_lifts, pads=base_pads, flight=flight,
             sparse_paths=settings.sparse_paths,
+            route_backbone=settings.route_backbone,
         )
     _LOG.info("Building and validating paths map=%r", bsp_path.name)
     markers = build_paths(
@@ -191,6 +197,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         pads=pads,
         flight=flight,
         sparse_paths=settings.sparse_paths,
+        route_backbone=settings.route_backbone,
     )
     heatmap_fallback = False
     centering_fallback = False
@@ -223,6 +230,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
                 trial = build_paths(
                     retry, sim, link_distance=settings.link_distance, lifts=retry_lifts,
                     pads=retry_pads, flight=flight, sparse_paths=settings.sparse_paths,
+                    route_backbone=settings.route_backbone,
                 )
                 if _preserves_reachability(before, _reachability(trial, retry_indices)):
                     markers = trial

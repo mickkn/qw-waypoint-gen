@@ -264,6 +264,9 @@ if (waypointData) {
     "Arrows show path direction; orange indicates flagged paths. Click a marker for details." +
     (data.report.generation_summary && data.report.generation_summary.island_markers_removed !== undefined
       ? ` Removed ${data.report.generation_summary.island_markers_removed} custom island markers.` : "") +
+    (data.report.generation_summary && data.report.generation_summary.centered_markers !== undefined
+      ? ` Centered ${data.report.generation_summary.centered_markers} markers` +
+        (data.report.generation_summary.centering_fallback ? " (some moves reverted)." : ".") : "") +
     (waypointData.ignored_commands.length ? ` Unsupported commands: ${waypointData.ignored_commands.join(", ")}.` : "");
 }
 function waypointVisible(marker) {

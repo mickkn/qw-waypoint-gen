@@ -53,6 +53,8 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
   <label class="check"><input id="center-markers" type="checkbox"> Center markers</label>
   <label class="check"><input id="sparse-paths" type="checkbox"> Fewer redundant links (experimental)</label>
   <label class="check"><input id="remove-islands" type="checkbox"> Remove custom-only islands</label>
+  <label class="check"><input id="route-backbone" type="checkbox"> Route backbone (experimental)</label>
+  <label class="check"><input id="corridor-centering" type="checkbox"> Center corridors (experimental)</label>
   <button id="generate" type="button">Generate waypoints</button>
   <label>Or upload a route
     <input id="route" type="file" accept=".bot,.qc">
@@ -125,6 +127,8 @@ document.getElementById("generate").addEventListener("click", async event => {
         center_markers: document.getElementById("center-markers").checked,
         sparse_paths: document.getElementById("sparse-paths").checked,
         remove_islands: document.getElementById("remove-islands").checked,
+        route_backbone: document.getElementById("route-backbone").checked,
+        corridor_centering: document.getElementById("corridor-centering").checked,
         grid: Number(document.getElementById("grid").value),
         link_distance: Number(document.getElementById("link-distance").value),
       }),

@@ -129,6 +129,11 @@ _LEDGE_PROBE_OFFSET = 16.0
 _CENTER_PROBE_STEP = 8.0
 _CENTER_PROBE_LIMIT = 64.0
 _CENTER_MAX_SHIFT = 32.0
+_CORRIDOR_PROBE_LIMIT = 224.0
+_CORRIDOR_PROBE_STEP = 16.0
+_CORRIDOR_MAX_WIDTH = 320.0
+_CORRIDOR_ALONG_PROBE = 48.0
+_CORRIDOR_MAX_SHIFT = 96.0
 # Spacing growth per retry when custom markers exceed the marker budget. The
 # attempt cap keeps the widest spacing (~231 units) well inside the default
 # 400-unit link distance so the sparser markers still connect.
@@ -356,6 +361,7 @@ def build_custom_markers(
     max_total: int = MAX_TOTAL_MARKERS,
     heatmap: list[HeatmapPoint] | None = None,
     center_markers: bool = False,
+    corridor_centering: bool = False,
 ) -> list[Marker]:
     """Generate custom floor markers from world floor faces.
 
@@ -373,6 +379,7 @@ def build_custom_markers(
         max_total: Hard cap on total marker count (engine queue limit).
         heatmap: Optional observed player positions to guide local placement.
         center_markers: Experimentally center candidates in constrained walkable space.
+        corridor_centering: Experimentally align candidates between corridor walls.
 
     Returns:
         list[Marker]: Custom markers numbered after the entity markers.
@@ -403,7 +410,9 @@ def build_custom_markers(
         placed = _nudge_towards_heatmap(placed, entity_positions, sim, heatmap, scale)
     heatmap_adjusted = [ground is not original[i] for i, ground in enumerate(placed)]
     before_centering = list(placed)
-    if center_markers:
+    if corridor_centering:
+        placed = _center_corridors(placed, entity_positions, sim, scale)
+    elif center_markers:
         placed = _center_candidates(placed, entity_positions, sim, scale)
 
     first_index = len(entity_markers) + 1
@@ -421,6 +430,72 @@ def build_custom_markers(
         )
         for offset, ground in enumerate(placed)
     ]
+
+
+def _center_corridors(
+    placed: list[GroundInfo], entity_positions: list[Vec3], sim: MovementSimulator, scale: float,
+) -> list[GroundInfo]:
+    """Move floor samples toward parallel walls without treating drop-offs as walls."""
+    updated = list(placed)
+    axes = [(math.cos(i * math.pi / 8), math.sin(i * math.pi / 8)) for i in range(8)]
+
+    def boundary(origin: Vec3, dx: float, dy: float) -> float | None:
+        distance = _CORRIDOR_PROBE_STEP
+        while distance <= _CORRIDOR_PROBE_LIMIT:
+            point = vec3(origin.x + dx * distance, origin.y + dy * distance, origin.z)
+            if not sim.has_clear_line(origin, point):
+                return distance - _CORRIDOR_PROBE_STEP / 2
+            ground = sim.snap_to_ground(vec3(point.x, point.y, point.z + 1), max_drop=2.0)
+            if (ground is None or ground.in_liquid or ground.contents in (CONTENTS_SLIME, CONTENTS_LAVA)
+                    or abs(ground.origin.z - origin.z) > 1.0):
+                return None
+            distance += _CORRIDOR_PROBE_STEP
+        return None
+
+    def cross_section(origin: Vec3, dx: float, dy: float) -> tuple[float, float] | None:
+        left, right = boundary(origin, -dx, -dy), boundary(origin, dx, dy)
+        if left is None or right is None or left + right > _CORRIDOR_MAX_WIDTH:
+            return None
+        return left, right
+
+    for i, ground in enumerate(placed):
+        if ground.in_liquid:
+            continue
+        origin = ground.origin
+        sections = [(section[0] + section[1], dx, dy, section)
+                    for dx, dy in axes if (section := cross_section(origin, dx, dy)) is not None]
+        for width, dx, dy, (left, right) in sorted(sections):
+            shift = (right - left) / 2
+            if abs(shift) < _CORRIDOR_PROBE_STEP / 2 or abs(shift) > _CORRIDOR_MAX_SHIFT:
+                continue
+            candidate = sim.snap_to_ground(
+                vec3(origin.x + dx * shift, origin.y + dy * shift, origin.z + 1), max_drop=2.0,
+            )
+            if (candidate is None or candidate.in_liquid or candidate.contents in (CONTENTS_SLIME, CONTENTS_LAVA)
+                    or abs(candidate.origin.z - origin.z) > 1.0
+                    or not _preserves_spacing(origin, candidate.origin, updated, i, entity_positions, scale)
+                    or not sim.has_clear_line(origin, candidate.origin)
+                    or sim.classify_move(origin, candidate.origin) != MoveResult.WALK
+                    or sim.classify_move(candidate.origin, origin) != MoveResult.WALK):
+                continue
+            center = candidate.origin
+            valid = True
+            for direction in (-1, 1):
+                point = vec3(center.x - dy * _CORRIDOR_ALONG_PROBE * direction,
+                             center.y + dx * _CORRIDOR_ALONG_PROBE * direction, center.z)
+                along = sim.snap_to_ground(vec3(point.x, point.y, point.z + 1), max_drop=2.0)
+                if (along is None or along.in_liquid or along.contents in (CONTENTS_SLIME, CONTENTS_LAVA)
+                        or abs(along.origin.z - center.z) > 1.0 or not sim.has_clear_line(center, along.origin)):
+                    valid = False
+                    break
+                side = cross_section(along.origin, dx, dy)
+                if side is None or abs(sum(side) - width) > 48 or abs(side[0] - side[1]) > 48:
+                    valid = False
+                    break
+            if valid:
+                updated[i] = candidate
+                break
+    return updated
 
 
 def _center_candidates(

@@ -12,10 +12,11 @@
 
 from __future__ import annotations
 
-import math
 import logging
+import math
 from collections.abc import Sequence
 
+from qw_waypoint_gen.nav.backbone import simplify_backbone
 from qw_waypoint_gen.nav.connectivity import escape_hops, find_trap_links, missing_entries
 from qw_waypoint_gen.nav.edges import D_JUMP_LEDGE, D_VERTICAL_PLATFORM, NavEdge
 from qw_waypoint_gen.nav.jump_pads import JumpPad, pad_edges
@@ -50,6 +51,7 @@ def build_paths(
     pads: Sequence[JumpPad] = (),
     flight: FlightSimulator | None = None,
     sparse_paths: bool = False,
+    route_backbone: bool = False,
 ) -> list[Marker]:
     """Build the full path graph and fill each marker's P/D slots.
 
@@ -66,6 +68,7 @@ def build_paths(
         flight: Simulator for flying off jump pads and test-running paths;
             without it both are skipped.
         sparse_paths: Remove ordinary walk links with a short two-link walk alternative.
+        route_backbone: Experimentally simplify custom markers and ordinary walking links.
 
     Returns:
         list[Marker]: Final marker list (isolated customs removed, indices
@@ -88,7 +91,9 @@ def build_paths(
     # after it because dropping surplus paths can open new one-way regions.
     edges = _select_edges(_without_dead_ends(edges), forced_edges)
     edges = _without_dead_ends(edges)
-    if sparse_paths:
+    if route_backbone:
+        markers, edges = simplify_backbone(markers, edges, forced_edges)
+    elif sparse_paths:
         edges = _sparsify_walk_edges(edges, forced_edges)
     markers = _prune_isolated_customs(markers, edges)
     _write_paths(markers, edges)

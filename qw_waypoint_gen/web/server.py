@@ -147,6 +147,8 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             center_markers=self._boolean(data, "center_markers", False),
             sparse_paths=self._boolean(data, "sparse_paths", False),
             remove_islands=self._boolean(data, "remove_islands", False),
+            route_backbone=self._boolean(data, "route_backbone", False),
+            corridor_centering=self._boolean(data, "corridor_centering", False),
             grid=self._number(data, "grid", 128.0, minimum=16.0, maximum=1024.0),
             link_distance=self._number(data, "link_distance", 400.0, minimum=64.0, maximum=2048.0),
             max_fall_height=self._number(
@@ -160,9 +162,11 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             return
         started = time.monotonic()
         _LOG.info(
-            "Generating map=%r format=%s grid=%g link_distance=%g rocket_jumps=%s center=%s sparse=%s islands=%s",
+            "Generating map=%r format=%s grid=%g link_distance=%g rocket_jumps=%s center=%s sparse=%s islands=%s backbone=%s corridor=%s",
             bsp_path.name, fmt, settings.grid, settings.link_distance, settings.rocket_jumps,
             settings.center_markers, settings.sparse_paths, settings.remove_islands,
+            settings.route_backbone,
+            settings.corridor_centering,
         )
         try:
             result = generate_waypoints(bsp_path, settings)
@@ -179,6 +183,9 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
         summary = summarize(result.markers, result.zone_count, result.goal_count, settings.max_markers)
         if settings.remove_islands:
             summary["island_markers_removed"] = result.island_markers_removed
+        if settings.center_markers or settings.corridor_centering:
+            summary["centered_markers"] = sum(marker.centered for marker in result.markers)
+            summary["centering_fallback"] = result.centering_fallback
         report = {
             "map": result.map_name,
             "cell_size": 64,

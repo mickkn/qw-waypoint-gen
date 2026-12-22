@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from http.client import HTTPConnection
 from pathlib import Path
@@ -84,6 +85,33 @@ def test_generate_waypoints_in_browser(web_server, fmt: str, expected_format: by
     assert list(maps.iterdir()) == [maps / "testmap.bsp"]
 
 
+def test_generation_logs_stages_and_request_without_payload(web_server, caplog: pytest.LogCaptureFixture) -> None:
+    server, _ = web_server
+    caplog.set_level(logging.INFO)
+    status, _, _ = _request(server, "POST", "/api/generate", {
+        "map": "testmap.bsp", "rocket_jumps": False, "remove_islands": True,
+    })
+    assert status == 200
+    for text in ("Generating map=", "Loading BSP", "Placing entity", "Building and validating paths",
+                 "Assigning zones", "Generation complete", "Viewer ready", "POST /api/generate"):
+        assert text in caplog.text
+    assert "islands_removed=" in caplog.text
+
+
+def test_request_logs_exclude_uploaded_contents_and_health_checks(web_server, caplog: pytest.LogCaptureFixture) -> None:
+    server, _ = web_server
+    caplog.set_level(logging.INFO)
+    status, _, _ = _request(server, "POST", "/api/visualize", {
+        "map": "testmap.bsp", "filename": "test.bot", "contents": "// private route text\n",
+    })
+    assert status == 200
+    assert "Visualizing map=" in caplog.text
+    assert "private route text" not in caplog.text
+    status, _, _ = _request(server, "GET", "/api/health")
+    assert status == 200
+    assert "/api/health" not in caplog.text
+
+
 @pytest.mark.parametrize(("option", "expected"), [(None, True), (True, True), (False, False)])
 def test_generate_rocket_jump_default_and_override(web_server, option: bool | None, expected: bool) -> None:
     server, _ = web_server
@@ -120,6 +148,32 @@ def test_generate_remove_islands_default_and_override(web_server, option: bool |
     assert generate.call_args.args[1].remove_islands is expected
     if expected:
         assert b'"island_markers_removed":' in body
+
+
+@pytest.mark.parametrize(("option", "expected"), [(None, False), (True, True), (False, False)])
+def test_generate_route_backbone_default_and_override(web_server, option: bool | None, expected: bool) -> None:
+    server, _ = web_server
+    payload: dict[str, object] = {"map": "testmap.bsp", "rocket_jumps": False}
+    if option is not None:
+        payload["route_backbone"] = option
+    with patch("qw_waypoint_gen.web.server.generate_waypoints", wraps=generate_waypoints) as generate:
+        status, _, _ = _request(server, "POST", "/api/generate", payload)
+    assert status == 200
+    assert generate.call_args.args[1].route_backbone is expected
+
+
+@pytest.mark.parametrize(("option", "expected"), [(None, False), (True, True), (False, False)])
+def test_generate_corridor_centering(web_server, option: bool | None, expected: bool) -> None:
+    server, _ = web_server
+    payload: dict[str, object] = {"map": "testmap.bsp", "rocket_jumps": False}
+    if option is not None:
+        payload["corridor_centering"] = option
+    with patch("qw_waypoint_gen.web.server.generate_waypoints", wraps=generate_waypoints) as generate:
+        status, _, body = _request(server, "POST", "/api/generate", payload)
+    assert status == 200
+    assert generate.call_args.args[1].corridor_centering is expected
+    if expected:
+        assert b'"centered_markers":' in body
 
 
 def test_upload_qc_and_reject_invalid_map_or_filename(web_server) -> None:

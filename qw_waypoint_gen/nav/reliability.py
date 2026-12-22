@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 
 from qw_waypoint_gen.geom.vector import Vec3
@@ -25,6 +26,7 @@ from qw_waypoint_gen.sim.movement import STEP_HEIGHT, MoveResult
 _MIN_RELIABILITY = 0.75
 # Markers further apart than this cannot have overlapping touch areas.
 _NEIGHBOR_RADIUS = 170.0
+_LOG = logging.getLogger(__name__)
 
 Link = tuple[int, int]
 
@@ -46,7 +48,9 @@ def without_stuck_paths(edges: list[NavEdge], navigable: list[Marker], bot: BotR
     """
     starts: dict[int, list[Vec3]] = {}
     scores: dict[Link, float] = {}
-    for edge in edges:
+    for count, edge in enumerate(edges, 1):
+        if count == 1 or count % 250 == 0 or count == len(edges):
+            _LOG.info("Testing path reliability: %d/%d candidate links", count, len(edges))
         if edge.src.index not in starts:
             starts[edge.src.index] = _start_positions(edge.src, navigable, bot)
         scores[edge.link] = _score(edge, starts[edge.src.index], bot)

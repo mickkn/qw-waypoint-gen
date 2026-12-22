@@ -15,6 +15,12 @@ All notable changes to this project are documented in this file. The format is b
 - **Custom island removal**: `--remove-islands` or the web editor option
   removes disconnected custom-only groups after special paths are generated,
   while retaining the main group and entity-containing groups.
+- **Container progress logs**: report generation stages, path progress and
+  request outcomes without logging uploaded route contents.
+- **Experimental route backbone**: simplify redundant custom markers and walking
+  links while preserving entity markers, special links and directed reachability.
+- **Experimental corridor centering**: probe for opposing collision walls and
+  move eligible custom markers toward corridor centers with reachability safeguards.
 
 ## [1.1.0] - 2026-12-21
 

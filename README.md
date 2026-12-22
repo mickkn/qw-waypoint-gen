@@ -92,6 +92,8 @@ Options:
 | `--center-markers`    | off     | Experimental: center custom markers in constrained walkable space                                       |
 | `--sparse-paths`      | off     | Experimental: remove redundant walk links while preserving directed reachability                        |
 | `--remove-islands`    | off     | Remove disconnected custom-only islands while preserving map entity groups                             |
+| `--route-backbone`    | off     | Experimental: simplify redundant custom markers and walk links into a smaller route graph               |
+| `--corridor-centering` | off     | Experimental: move custom markers between opposing corridor walls                                       |
 | `--workers`           | 0       | Batch only: process count; 0 = automatic, 1 = sequential                                                |
 
 `generate` prints a JSON summary (marker/path/zone/goal counts, unreachable items,
@@ -108,6 +110,23 @@ not reduce marker count or guarantee equivalent bot behavior: turning and
 triggering intermediate markers may affect movement. Compare and test routes
 in game before using them.
 
+### Experimental route backbone
+
+Use `--route-backbone` with `generate` or `batch`, or check **Route backbone**
+in the web editor, to reduce both markers and links. This simplifies the
+movement-tested graph rather than extracting true corridor centerlines.
+It preserves entity markers, special movement links and reachability among
+retained markers, and only removes custom markers with a nearby same-height,
+bidirectionally walkable retained marker. Removal requires an ordinary walking
+alternative with at most twice the length at the time of removal. Subsequent
+simplifications can make the final detour longer. The backbone mode replaces
+the `--sparse-paths` link pruning when both are selected; `--remove-islands`
+can be used separately.
+
+Simplification can change bot steering and reduce coverage even when graph
+reachability is preserved. Compare routes and test gameplay in the target
+engine, especially on lifts, jumps, narrow ledges and around items.
+
 ### Removing waypoint islands
 
 Use `--remove-islands` with `generate` or `batch`, or check **Remove custom-only
@@ -121,6 +140,14 @@ from the map. The generation summary reports how many custom markers were
 removed.
 
 ### Experimental marker centering
+
+For wider corridors, try `--corridor-centering` with `generate` or `batch`, or
+select **Center corridors** in the web editor. It probes for opposing collision
+walls and checks the corridor continues in both directions before moving a
+custom marker toward the midpoint. Open space, floor edges and short walls are
+not treated as corridors. When both centering options are enabled, corridor
+centering takes precedence. Combine it with **Route backbone** to reduce
+redundant nodes and links.
 
 Use `--center-markers` with `generate` or `batch` to try moving custom markers
 toward the center of constrained walkable space, such as narrow corridors and
@@ -139,7 +166,7 @@ would be lost; this can make generation slower. The `generate` JSON summary incl
 `centered_markers` and `centering_fallback` (whether any centering moves were
 reverted to preserve reachability).
 
-This is a local, sampled heuristic, not a guarantee of ideal placement or
+Both methods are local, sampled heuristics, not continuous centerline tracing or a guarantee of ideal placement or
 safer bot behavior. Narrow ledges may require an off-center player origin to
 fit next to a wall. Inspect the result in the waypoint viewer and test it in
 game before installing it.
@@ -261,6 +288,10 @@ With Docker Compose, place maps under `.\maps` and run:
 ```powershell
 docker compose up --build
 ```
+
+Follow generation stages and request logs with `docker compose logs -f`.
+Health checks are omitted from the access log, and uploaded route contents are
+not logged.
 
 Open <http://localhost:8080>. To use a different maps directory, set
 `MAPS_DIR` before starting Compose, for example:

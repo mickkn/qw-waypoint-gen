@@ -79,12 +79,16 @@ _ROCKET_JUMPS_HELP = (
 _CENTER_MARKERS_HELP = "Experimental: center custom markers in constrained walkable space."
 _SPARSE_PATHS_HELP = "Experimental: remove redundant walk links while preserving reachability."
 _REMOVE_ISLANDS_HELP = "Remove disconnected custom-only waypoint islands."
+_ROUTE_BACKBONE_HELP = "Experimental: simplify custom markers and walking links into route backbones."
+_CORRIDOR_CENTERING_HELP = "Experimental: center custom markers between corridor walls."
 
 
 def _settings(
     grid: float, link_distance: float, max_fall: float, fmt: OutputFormat, rocket_jumps: bool,
     heatmap: Path | None = None, demo_rocket_jumps: Path | None = None,
     center_markers: bool = False, sparse_paths: bool = False, remove_islands: bool = False,
+    route_backbone: bool = False,
+    corridor_centering: bool = False,
 ) -> GenerationSettings:
     """Build generation settings for the target format."""
     if demo_rocket_jumps is not None and OutputFormat.KTX != fmt:
@@ -100,6 +104,8 @@ def _settings(
         center_markers=center_markers,
         sparse_paths=sparse_paths,
         remove_islands=remove_islands,
+        route_backbone=route_backbone,
+        corridor_centering=corridor_centering,
     )
 
 
@@ -116,7 +122,7 @@ def _generate_one(
         summary["heatmap_fallback"] = result.heatmap_fallback
     if settings.demo_rocket_jumps is not None:
         summary["demo_rocket_jumps_added"] = result.demo_rocket_jumps_added
-    if settings.center_markers:
+    if settings.center_markers or settings.corridor_centering:
         summary["centered_markers"] = sum(marker.centered for marker in result.markers)
         summary["centering_fallback"] = result.centering_fallback
     if settings.remove_islands:
@@ -165,6 +171,8 @@ def generate(
     center_markers: bool = typer.Option(False, "--center-markers", help=_CENTER_MARKERS_HELP),
     sparse_paths: bool = typer.Option(False, "--sparse-paths", help=_SPARSE_PATHS_HELP),
     remove_islands: bool = typer.Option(False, "--remove-islands", help=_REMOVE_ISLANDS_HELP),
+    route_backbone: bool = typer.Option(False, "--route-backbone", help=_ROUTE_BACKBONE_HELP),
+    corridor_centering: bool = typer.Option(False, "--corridor-centering", help=_CORRIDOR_CENTERING_HELP),
 ) -> None:
     """Generate a KTX <map>.bot (default) or Frogbot map_<map>.qc file from a compiled BSP."""
     target = out if out is not None else Path(default_output_name(bsp_file.stem.lower(), fmt))
@@ -174,7 +182,7 @@ def generate(
         raise typer.BadParameter("Output must not overwrite the demo report", param_hint="--out")
     try:
         settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps, heatmap, demo_rocket_jumps,
-                             center_markers, sparse_paths, remove_islands)
+                             center_markers, sparse_paths, remove_islands, route_backbone, corridor_centering)
         summary = _generate_one(bsp_file, out, settings, fmt)
     except HeatmapError as exc:
         typer.echo(f"Heatmap error: {exc}", err=True)
@@ -298,6 +306,8 @@ def batch(
     center_markers: bool = typer.Option(False, "--center-markers", help=_CENTER_MARKERS_HELP),
     sparse_paths: bool = typer.Option(False, "--sparse-paths", help=_SPARSE_PATHS_HELP),
     remove_islands: bool = typer.Option(False, "--remove-islands", help=_REMOVE_ISLANDS_HELP),
+    route_backbone: bool = typer.Option(False, "--route-backbone", help=_ROUTE_BACKBONE_HELP),
+    corridor_centering: bool = typer.Option(False, "--corridor-centering", help=_CORRIDOR_CENTERING_HELP),
     workers: int = typer.Option(0, min=0, help="Worker processes; 0 uses CPU count minus one, 1 runs sequentially."),
 ) -> None:
     """Generate waypoint files for every .bsp in a directory.
@@ -308,6 +318,8 @@ def batch(
     settings = _settings(
         grid, link_distance, max_fall, fmt, rocket_jumps, center_markers=center_markers, sparse_paths=sparse_paths,
         remove_islands=remove_islands,
+        route_backbone=route_backbone,
+        corridor_centering=corridor_centering,
     )
     report: dict[str, object] = {}
     jobs: list[tuple[Path, Path]] = []

@@ -19,6 +19,7 @@ from qw_waypoint_gen.nav.goals import assign_goals
 from qw_waypoint_gen.nav.markers import (
     Marker,
     _center_candidates,
+    _center_corridors,
     _ledge_samples,
     build_entity_markers,
     is_deathmatch_entity,
@@ -146,6 +147,66 @@ def test_center_candidates_handles_diagonal_corridors() -> None:
     centered = _center_candidates(original, [], DiagonalCorridor(), 1)
     across = (centered[0].origin.x + centered[0].origin.y) / math.sqrt(2)
     assert across == pytest.approx(16)
+
+
+class _WideCorridorSim:
+    def __init__(self, lo: float = -120, hi: float = 120, angle: float = 0, drop: bool = False) -> None:
+        self.lo, self.hi, self.angle, self.drop = lo, hi, angle, drop
+
+    def _across(self, point) -> float:
+        return point.x * math.cos(self.angle) + point.y * math.sin(self.angle)
+
+    def snap_to_ground(self, point, max_drop: float = 2.0):
+        if not self.lo <= self._across(point) <= self.hi:
+            return None
+        return GroundInfo(vec3(point.x, point.y, 24), False, 0)
+
+    def has_clear_line(self, start, end) -> bool:
+        return self.drop or self.lo <= self._across(end) <= self.hi
+
+    def classify_move(self, start, end) -> MoveResult:
+        return MoveResult.WALK
+
+
+@pytest.mark.parametrize("angle", [0, math.pi / 8, math.pi / 4])
+def test_corridor_centering_aligns_wide_corridor(angle: float) -> None:
+    original = [GroundInfo(vec3(-80 * math.cos(angle), -80 * math.sin(angle), 24), False, 0)]
+    sim = _WideCorridorSim(angle=angle)
+    centered = _center_corridors(original, [], sim, 1)
+    assert abs(sim._across(centered[0].origin)) <= 8
+    assert centered[0] != original[0]
+
+
+def test_corridor_centering_rejects_dropoffs_open_areas_and_spacing_conflicts() -> None:
+    original = [GroundInfo(vec3(-80, 0, 24), False, 0)]
+    assert _center_corridors(original, [], _WideCorridorSim(drop=True), 1) == original
+    assert _center_corridors(original, [], _WideCorridorSim(lo=-1000, hi=1000), 1) == original
+    assert _center_corridors(original, [vec3(30, 0, 24)], _WideCorridorSim(), 1) == original
+
+
+def test_corridor_centering_rejects_blocked_moves() -> None:
+    class BlockedCorridor(_WideCorridorSim):
+        def classify_move(self, start, end) -> MoveResult:
+            return MoveResult.BLOCKED
+
+    original = [GroundInfo(vec3(-80, 0, 24), False, 0)]
+    assert _center_corridors(original, [], BlockedCorridor(), 1) == original
+
+
+def test_corridor_centering_rejects_short_wall_or_intersection() -> None:
+    class EndingCorridor(_WideCorridorSim):
+        def has_clear_line(self, start, end) -> bool:
+            if abs(end.y) > 40:
+                return True
+            return super().has_clear_line(start, end)
+
+        def snap_to_ground(self, point, max_drop: float = 2.0):
+            if abs(point.y) > 40:
+                return GroundInfo(vec3(point.x, point.y, 24), False, 0)
+            return super().snap_to_ground(point, max_drop)
+
+    original = [GroundInfo(vec3(-80, 0, 24), False, 0)]
+    assert _center_corridors(original, [], EndingCorridor(), 1) == original
 
 
 def _chain_markers(count: int) -> list[Marker]:
