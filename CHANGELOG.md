@@ -17,7 +17,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- Added descriptive hover tooltips to workshop, viewer and waypoint editor buttons.
+- Added descriptive hover tooltips to workshop, viewer and waypoint editor buttons and checkboxes.
 - **Web generation progress**: show live phases and per-step marker and link
   progress while the waypoint graph and viewer are being prepared.
 - **FBCA-style QC import**: open legacy vector-literal waypoints and convert

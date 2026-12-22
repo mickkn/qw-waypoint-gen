@@ -84,12 +84,12 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
   </label>
   </div>
   <div class="options" aria-label="Generation options">
-  <label class="check"><input id="rocket-jumps" type="checkbox" checked> Rocket jumps</label>
-  <label class="check"><input id="center-markers" type="checkbox" checked> Center markers</label>
-  <label class="check"><input id="sparse-paths" type="checkbox" checked> Fewer redundant links (experimental)</label>
-  <label class="check"><input id="remove-islands" type="checkbox" checked> Remove custom-only islands</label>
-  <label class="check"><input id="route-backbone" type="checkbox" checked> Route backbone (experimental)</label>
-  <label class="check"><input id="corridor-centering" type="checkbox" checked> Center corridors (experimental)</label>
+  <label class="check" title="Simulate rocket jumps and add useful jumps and shortcuts."><input id="rocket-jumps" type="checkbox" checked> Rocket jumps</label>
+  <label class="check" title="Move custom markers toward the center of constrained walkable space; overridden by corridor centering."><input id="center-markers" type="checkbox" checked> Center markers</label>
+  <label class="check" title="Remove redundant walking links; overridden by route backbone."><input id="sparse-paths" type="checkbox" checked> Fewer redundant links (experimental)</label>
+  <label class="check" title="Remove disconnected custom-only marker groups while preserving entity-containing groups."><input id="remove-islands" type="checkbox" checked> Remove custom-only islands</label>
+  <label class="check" title="Simplify custom markers and walking links while preserving reachability and special paths."><input id="route-backbone" type="checkbox" checked> Route backbone (experimental)</label>
+  <label class="check" title="Move eligible custom markers toward corridor centers with reachability safeguards."><input id="corridor-centering" type="checkbox" checked> Center corridors (experimental)</label>
   </div>
   <div class="actions">
     <button id="generate" type="button" title="Generate waypoints for the selected map using these settings.">Generate waypoints</button>

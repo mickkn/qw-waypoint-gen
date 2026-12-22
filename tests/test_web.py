@@ -20,11 +20,21 @@ class ButtonTitles(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.buttons: dict[str, str] = {}
+        self.checkboxes: dict[str, str] = {}
+        self.label_title = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
         if tag == "button":
-            attributes = dict(attrs)
             self.buttons[attributes.get("id") or ""] = attributes.get("title") or ""
+        elif tag == "label":
+            self.label_title = attributes.get("title") or ""
+        elif tag == "input" and attributes.get("type") == "checkbox":
+            self.checkboxes[attributes.get("id") or ""] = self.label_title
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "label":
+            self.label_title = ""
 
 
 def _assert_button_titles(body: bytes, expected: set[str]) -> None:
@@ -32,6 +42,13 @@ def _assert_button_titles(body: bytes, expected: set[str]) -> None:
     parser.feed(body.decode("utf-8"))
     assert set(parser.buttons) == expected
     assert all(title.strip() for title in parser.buttons.values())
+
+
+def _assert_checkbox_titles(body: bytes, expected: set[str]) -> None:
+    parser = ButtonTitles()
+    parser.feed(body.decode("utf-8"))
+    assert set(parser.checkboxes) == expected
+    assert all(title.strip() for title in parser.checkboxes.values())
 
 
 @pytest.fixture
@@ -80,6 +97,9 @@ def test_web_lists_maps_and_serves_editor(web_server) -> None:
     assert b'<div id="generation-progress" hidden>' in body
     assert b'<progress id="generation-bar" aria-describedby="status"></progress>' in body
     _assert_button_titles(body, {"generate", "convert"})
+    _assert_checkbox_titles(body, {
+        "rocket-jumps", "center-markers", "sparse-paths", "remove-islands", "route-backbone", "corridor-centering",
+    })
 
     status, _, body = _request(server, "GET", "/api/maps")
     assert status == 200
@@ -111,6 +131,10 @@ def test_generate_waypoints_in_browser(web_server, fmt: str, expected_format: by
         "mode3d", "mode2d", "reset3d", "editor-new", "editor-add", "editor-pick",
         "editor-delete", "editor-undo", "editor-validate", "editor-export", "editor-select",
         "editor-apply", "editor-path-help-toggle", "editor-link", "editor-unlink",
+    })
+    _assert_checkbox_titles(body, {
+        "show-geometry", "show-heat", "show-routes", "route-arrows", "show-jumps",
+        "show-waypoints", "show-waypoint-paths", "selected-paths",
     })
     assert (maps / "testmap.bsp").read_bytes() == before
     assert list(maps.iterdir()) == [maps / "testmap.bsp"]

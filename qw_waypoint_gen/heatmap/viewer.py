@@ -146,20 +146,20 @@ summary { cursor: pointer; color: #eee2d0; font-weight: 600; }
 <button id="mode3d" type="button" aria-pressed="true" title="Switch to the interactive 3D map view.">3D view</button>
 <button id="mode2d" type="button" aria-pressed="false" title="Switch to the top-down map view.">Top-down view</button>
 <button id="reset3d" type="button" title="Reset the 3D camera to its initial position.">Reset camera</button>
-<label id="geometry-control"><input id="show-geometry" type="checkbox" checked> Map geometry</label>
-<label class="demo-only"><input id="show-heat" type="checkbox" checked> Occupancy</label>
-<label class="demo-only"><input id="show-routes" type="checkbox" checked> Player routes</label>
-<label class="demo-only"><input id="route-arrows" type="checkbox" checked> Direction arrows</label>
+<label id="geometry-control" title="Show or hide the map geometry in the 3D view."><input id="show-geometry" type="checkbox" checked> Map geometry</label>
+<label class="demo-only" title="Show or hide the player occupancy heatmap."><input id="show-heat" type="checkbox" checked> Occupancy</label>
+<label class="demo-only" title="Show or hide player movement routes from the demos."><input id="show-routes" type="checkbox" checked> Player routes</label>
+<label class="demo-only" title="Show or hide direction arrows on player routes."><input id="route-arrows" type="checkbox" checked> Direction arrows</label>
 <label class="demo-only">Route colors <select id="route-color"><option value="player">Player</option>
 <option value="vertical">Up / down</option></select></label>
 <label class="demo-only">Demo <select id="route-demo"><option value="">All demos</option></select></label>
 <label class="demo-only">Player <select id="route-player"><option value="">All players</option></select></label>
 <label class="demo-only">From (s) <input id="route-from" type="number" min="0" step="0.1"></label>
 <label class="demo-only">To (s) <input id="route-to" type="number" min="0" step="0.1"></label>
-<label class="demo-only"><input id="show-jumps" type="checkbox" checked> Inferred jumps: orange path, green start, red landing</label>
-<label id="waypoint-control" hidden><input id="show-waypoints" type="checkbox" checked> Waypoints</label>
-<label id="waypoint-path-control" hidden><input id="show-waypoint-paths" type="checkbox" checked> Waypoint paths</label>
-<label id="waypoint-selection-control" hidden><input id="selected-paths" type="checkbox"> Selected marker paths only</label>
+<label class="demo-only" title="Show or hide inferred jump paths and their start and landing points."><input id="show-jumps" type="checkbox" checked> Inferred jumps: orange path, green start, red landing</label>
+<label id="waypoint-control" hidden title="Show or hide waypoint markers."><input id="show-waypoints" type="checkbox" checked> Waypoints</label>
+<label id="waypoint-path-control" hidden title="Show or hide connections between waypoint markers."><input id="show-waypoint-paths" type="checkbox" checked> Waypoint paths</label>
+<label id="waypoint-selection-control" hidden title="Show only paths leaving the selected marker."><input id="selected-paths" type="checkbox"> Selected marker paths only</label>
 <label>Min Z <input id="minz" type="number" step="16"></label>
 <label>Max Z <input id="maxz" type="number" step="16"></label>
 <span class="demo-only">Low <span style="color:#36a9ff">&#9632;</span>
