@@ -196,7 +196,7 @@ and outgoing paths. Cyan markers are custom; yellow markers come from map
 entities. Arrows show path direction, and orange paths have flags. Toggle
 paths or show only those leaving the selected marker; Min Z and Max Z filter
 both views. `--out` chooses another HTML path.
-For a Frogbot file, the editor exports a separate `.edited.qc` file, preserving
+For a Frogbot file, the editor exports a separate `map_<map>.qc` file, preserving
 Frogbot's 350-marker capacity, view offsets and per-marker rocket-jump angle
 overrides. Sparse `MarkerInfo` comments are supported; missing entity positions
 are reconstructed from the BSP.
@@ -232,12 +232,13 @@ their indices from the map. Deleting a custom marker also removes incoming
 paths and renumbers later custom markers and references.
 
 **Check route** checks marker, path and zone limits and warns about paths
-to markers with no exits. **Export route** downloads a separate `<map>.edited.bot` for KTX or
-`map_<map>.edited.qc` for Frogbot; it does not overwrite the source. QC editing
-preserves Frogbot marker limits and rocket-jump angle overrides. Export is blocked if
-the file contains unsupported commands or unassigned path metadata that
-would otherwise be lost. To install, rename the exported file to the map's
-route name and copy it to the appropriate server directory.
+to markers with no exits. **Export route** downloads `<map>.bot` for KTX or
+`map_<map>.qc` for Frogbot, based on the BSP name rather than the uploaded file.
+The browser handles download-name conflicts, so check the destination before replacing
+an existing route. QC editing preserves Frogbot marker limits and rocket-jump angle
+overrides. Export is blocked if the file contains unsupported commands or unassigned
+path metadata that would otherwise be lost. To install, copy the exported file to the
+appropriate server directory, restoring its conventional name if the browser changed it.
 
 Floor placement uses visible render geometry and puts the marker origin 24
 units above the clicked surface. Neither placement nor edited paths are
@@ -301,8 +302,10 @@ $env:MAPS_DIR = "D:\Quake\id1\maps"
 docker compose up --build
 ```
 
-The service lists `.bsp` files recursively. Rocket jumps are enabled by default
-in the web editor for both formats; uncheck **Rocket jumps** to disable them.
+The service lists `.bsp` files recursively. All generation options are enabled by default
+in the web editor; uncheck any option to disable it. When both centering options
+are enabled, corridor centering takes precedence; when both link-simplification
+options are enabled, route backbone takes precedence. CLI defaults are unchanged.
 Select the matching map before generating or uploading a route; `.qc` routes
 need their corresponding BSP to resolve entity marker numbering. The web
 service has no authentication, so expose it only on a trusted network.

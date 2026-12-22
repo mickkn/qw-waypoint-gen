@@ -328,8 +328,8 @@
     const blob = new Blob([text], {type: "text/plain;charset=utf-8"});
     const url = URL.createObjectURL(blob), link = document.createElement("a");
     link.href = url;
-    const extension = isFrogbot ? "qc" : "bot";
-    link.download = waypointData.file.replace(/\.(bot|qc)$/i, "") + `.edited.${extension}`;
+    const mapName = String(data.report.map);
+    link.download = isFrogbot ? `map_${mapName}.qc` : `${mapName}.bot`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     status("Exported. Paths and marker positions have not been collision-tested; test the route in game.");

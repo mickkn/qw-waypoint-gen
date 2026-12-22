@@ -53,6 +53,8 @@ def test_web_lists_maps_and_serves_editor(web_server) -> None:
     assert b'<details class="map-tools" open>' in body
     assert b"<summary>Map and waypoint tools</summary>" in body
     assert b'<input id="rocket-jumps" type="checkbox" checked>' in body
+    for option in ("center-markers", "sparse-paths", "remove-islands", "route-backbone", "corridor-centering"):
+        assert f'<input id="{option}" type="checkbox" checked>'.encode() in body
     assert b'id="convert-route"' in body
     assert b'id="convert"' in body
 

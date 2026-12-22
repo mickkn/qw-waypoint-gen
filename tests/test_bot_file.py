@@ -127,7 +127,8 @@ def test_load_frogbot_qc_for_visualization_and_editing(tmp_path: Path, collision
     html = out.read_text(encoding="utf-8")
     assert '"format":"frogbot"' in html
     assert "exportFrogbotQC" in html
-    assert "edited.${extension}" in html
+    assert "`map_${mapName}.qc`" in html
+    assert '<input id="selected-paths" type="checkbox">' in html
 
 
 def test_frogbot_qc_rejects_mismatched_entity_marker_start(tmp_path: Path, collision_bsp: bytes) -> None:

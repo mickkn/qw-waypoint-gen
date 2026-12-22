@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Web generation options start checked; route exports use the matching BSP's
+  conventional `.bot` or Frogbot `.qc` name instead of the uploaded file name.
+
 ### Added
 
 - **FBCA-style QC import**: open legacy vector-literal waypoints and convert

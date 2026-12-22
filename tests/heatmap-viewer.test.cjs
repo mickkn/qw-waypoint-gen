@@ -33,7 +33,7 @@ function openViewer(report, webgl = true) {
     });
     return elements.get(id);
   }
-  let lastScene, lastCamera, resizeObserver, downloaded = "";
+  let lastScene, lastCamera, resizeObserver, downloaded = "", downloadName = "";
   const context = vm.createContext({
     console, document: {getElementById: element, createElement: () => ({style: {}})},
     window: {devicePixelRatio: 1, addEventListener() {}, confirm: () => true},
@@ -45,7 +45,8 @@ function openViewer(report, webgl = true) {
     URL: {createObjectURL: () => "blob:test", revokeObjectURL() {}}, setTimeout() {},
     Option: function(text, value) { this.text = text; this.value = value; }
   });
-  context.document.createElement = () => ({style: {}, click() {}});
+  context.document.createElement = () => ({style: {}, click() { downloadName = this.download; }});
+  context.document.querySelector = () => ({textContent: ""});
   vm.runInContext(library, context);
   context.THREE.WebGLRenderer = class {
     constructor() { if (!webgl) throw new Error("no WebGL"); }
@@ -60,6 +61,7 @@ function openViewer(report, webgl = true) {
     waypointPoints: () => lastScene.getObjectByName("waypoint-markers"),
     waypointPaths: () => lastScene.getObjectByName("waypoint-paths"),
     lines: () => lastScene.children.find(child => child.isLineSegments), downloaded: () => downloaded,
+    downloadName: () => downloadName,
     resizeViewport: () => resizeObserver(), camera: () => lastCamera};
 }
 
@@ -234,6 +236,7 @@ test("editor adds, links, deletes and renumbers custom markers with undo and saf
   assert.equal(view.waypointPoints().count, 3);
   assert.equal(view.evaluate("waypoints[0].paths[0].to"), 2);
   view.element("editor-export").emit("click");
+  assert.equal(view.downloadName(), "test.bot");
   assert.match(view.downloaded(), /SetMapDeathHeight -800/);
   assert.match(view.downloaded(), /SetMarkerViewOfs 2 30/);
   assert.match(view.downloaded(), /SetRocketJumpPathFields 1 0 70 90 0/);
@@ -242,6 +245,27 @@ test("editor adds, links, deletes and renumbers custom markers with undo and saf
   view.evaluate("selectedWaypoint = 1; waypointSelected()");
   view.element("editor-delete").emit("click");
   assert.match(view.element("editor-status").textContent, /Entity markers cannot be deleted/);
+});
+
+test("editor export names follow BSP map, not uploaded or generated temporary names", () => {
+  for (const [format, file, expected] of [
+    ["ktx", "upload.bot", "dm6+foo.bot"],
+    ["ktx", "generated.bot", "dm6+foo.bot"],
+    ["frogbot", "upload.qc", "map_dm6+foo.qc"],
+    ["frogbot", "generated.qc", "map_dm6+foo.qc"],
+    ["fbca", "unrelated.qc", "map_dm6+foo.qc"],
+  ]) {
+    const data = report();
+    data.map = "dm6+foo";
+    data.waypoints = {format, file, ignored_commands: [], markers: [
+      {index: 1, position: [0, 0, 24], classname: "marker", custom: true,
+        zone: 1, goal: 0, flags: "", paths: []}
+    ]};
+    const view = openViewer(data);
+    view.element("editor-export").emit("click");
+    assert.equal(view.downloadName(), expected);
+    assert.ok(view.downloaded());
+  }
 });
 
 test("editor blocks unsafe exports and reports structural issues", () => {

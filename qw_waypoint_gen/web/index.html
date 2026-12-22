@@ -50,11 +50,12 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
     <input id="link-distance" type="number" min="64" max="2048" step="16" value="400">
   </label>
   <label class="check"><input id="rocket-jumps" type="checkbox" checked> Rocket jumps</label>
-  <label class="check"><input id="center-markers" type="checkbox"> Center markers</label>
-  <label class="check"><input id="sparse-paths" type="checkbox"> Fewer redundant links (experimental)</label>
-  <label class="check"><input id="remove-islands" type="checkbox"> Remove custom-only islands</label>
-  <label class="check"><input id="route-backbone" type="checkbox"> Route backbone (experimental)</label>
-  <label class="check"><input id="corridor-centering" type="checkbox"> Center corridors (experimental)</label>
+  <label class="check"><input id="center-markers" type="checkbox" checked> Center markers</label>
+  <label class="check"><input id="sparse-paths" type="checkbox" checked> Fewer redundant links (experimental)</label>
+  <label class="check"><input id="remove-islands" type="checkbox" checked> Remove custom-only islands</label>
+  <label class="check"><input id="route-backbone" type="checkbox" checked> Route backbone (experimental)</label>
+  <label class="check"><input id="corridor-centering" type="checkbox" checked> Center corridors (experimental)</label>
+  <span class="hint">Center corridors takes precedence over Center markers; Route backbone takes precedence over Fewer redundant links.</span>
   <button id="generate" type="button">Generate waypoints</button>
   <label>Or upload a route
     <input id="route" type="file" accept=".bot,.qc">
