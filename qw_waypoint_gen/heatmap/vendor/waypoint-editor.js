@@ -8,7 +8,7 @@
   const history = [];
   let placing = false;
   let destinationSource = null;
-  const isFrogbot = waypointData.format === "frogbot";
+  const isFrogbot = waypointData.format === "frogbot" || waypointData.format === "fbca";
   const maxMarkers = waypointData.max_markers || 300;
   const markerFlags = isFrogbot ? "u6btef" : "u6btefn", pathFlags = isFrogbot ? "w6rjv" : "w6rjva";
   const markerFlagBits = {u: 1, "6": 8, b: 16, f: 32, t: 64, e: 128, n: 1024};
@@ -323,7 +323,7 @@
   });
   el("export").addEventListener("click", () => safe(() => {
     const text = exportText();
-    const warning = warnings();
+    const warning = [...(waypointData.compatibility_warnings || []), warnings()].filter(Boolean).join("\n");
     if (warning && !window.confirm(`${warning}\nExport anyway?`)) return;
     const blob = new Blob([text], {type: "text/plain;charset=utf-8"});
     const url = URL.createObjectURL(blob), link = document.createElement("a");
@@ -336,4 +336,6 @@
   }));
   if (waypointData.ignored_commands.length)
     status("Export is disabled: unsupported commands or empty-path metadata would be lost.");
+  else if (waypointData.compatibility_warnings && waypointData.compatibility_warnings.length)
+    status(waypointData.compatibility_warnings.join("\n"));
 })();

@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **FBCA-style QC import**: open legacy vector-literal waypoints and convert
+  them to KTX or Frogbot, with compatibility warnings.
+- **Experimental sparse paths**: `--sparse-paths` or the web editor option
+  removes redundant walking links while preserving directed reachability.
+- **Custom island removal**: `--remove-islands` or the web editor option
+  removes disconnected custom-only groups after special paths are generated,
+  while retaining the main group and entity-containing groups.
+
 ## [1.1.0] - 2026-12-21
 
 ### Fixed

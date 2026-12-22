@@ -96,6 +96,32 @@ def test_generate_rocket_jump_default_and_override(web_server, option: bool | No
     assert generate.call_args.args[1].rocket_jumps is expected
 
 
+@pytest.mark.parametrize(("option", "expected"), [(None, False), (True, True), (False, False)])
+def test_generate_sparse_paths_default_and_override(web_server, option: bool | None, expected: bool) -> None:
+    server, _ = web_server
+    payload: dict[str, object] = {"map": "testmap.bsp"}
+    if option is not None:
+        payload["sparse_paths"] = option
+    with patch("qw_waypoint_gen.web.server.generate_waypoints", wraps=generate_waypoints) as generate:
+        status, _, _ = _request(server, "POST", "/api/generate", payload)
+    assert status == 200
+    assert generate.call_args.args[1].sparse_paths is expected
+
+
+@pytest.mark.parametrize(("option", "expected"), [(None, False), (True, True), (False, False)])
+def test_generate_remove_islands_default_and_override(web_server, option: bool | None, expected: bool) -> None:
+    server, _ = web_server
+    payload: dict[str, object] = {"map": "testmap.bsp"}
+    if option is not None:
+        payload["remove_islands"] = option
+    with patch("qw_waypoint_gen.web.server.generate_waypoints", wraps=generate_waypoints) as generate:
+        status, _, body = _request(server, "POST", "/api/generate", payload)
+    assert status == 200
+    assert generate.call_args.args[1].remove_islands is expected
+    if expected:
+        assert b'"island_markers_removed":' in body
+
+
 def test_upload_qc_and_reject_invalid_map_or_filename(web_server) -> None:
     server, maps = web_server
     qc = (
@@ -171,3 +197,22 @@ def test_upload_aerowalk_qc_with_sparse_marker_info(web_server, monkeypatch: pyt
     assert status == 200
     assert b'"view_offset":9.0' in body
     assert b'"ignored_commands":[]' in body
+
+
+def test_upload_and_convert_legacy_qc(web_server) -> None:
+    server, _ = web_server
+    payload = {
+        "map": "testmap.bsp", "filename": "legacy.qc",
+        "contents": "void() map_testmap = { N('1 2 3'); LSQ(); Z1(m3); };",
+    }
+    status, _, body = _request(server, "POST", "/api/visualize", payload)
+    assert status == 200
+    assert b'"format":"fbca"' in body
+    status, _, body = _request(server, "POST", "/api/convert", {**payload, "target": "frogbot"})
+    assert status == 422
+    assert "entity numbering" in json.loads(body)["warnings"][0]
+    status, _, body = _request(server, "POST", "/api/convert", {
+        **payload, "target": "frogbot", "allow_lossy": True,
+    })
+    assert status == 200
+    assert "N(1,2,3);" in json.loads(body)["contents"]

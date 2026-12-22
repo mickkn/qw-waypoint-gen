@@ -199,11 +199,21 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
     custom_positions: list[list[int]] = []
     assignments: list[tuple[int, str, re.Match[str]]] = []
     ignored: set[str] = set()
-    if (body_source[:body_match.start()] + body_source[body_match.end():]).strip():
+    outside = body_source[:body_match.start()] + body_source[body_match.end():]
+    wrapper = re.fullmatch(
+        r'\s*#include\s+"maps\.h"\s*#ifdef\s+MAP_([A-Za-z0-9_]+)\s*#endif\s*',
+        outside,
+    )
+    if outside.strip() and not wrapper:
         ignored.add("unsupported QC content outside the waypoint function")
+    elif wrapper and not re.search(
+        rf"\bvoid\s*\(\s*\)\s*map_{re.escape(wrapper.group(1))}\s*=", body_match.group()
+    ):
+        ignored.add("QC map guard does not match waypoint function")
     pattern = re.compile(
         r"(?P<custom_start>custom_marker_start\s*=\s*(?P<custom_start_value>\d+))"
-        r"|(?P<custom>N\(\s*(?P<n_x>-?\d+)\s*,\s*(?P<n_y>-?\d+)\s*,\s*(?P<n_z>-?\d+)\s*\))"
+        r"|(?P<custom>N\(\s*(?:(?P<n_x>-?\d+)\s*,\s*(?P<n_y>-?\d+)\s*,\s*(?P<n_z>-?\d+)"
+        r"|'(?P<v_x>-?\d+)\s+(?P<v_y>-?\d+)\s+(?P<v_z>-?\d+)')\s*\))"
         r"|(?P<ignore>LSQ\(\))"
         r"|Z(?P<zone>\d+)\(m(?P<zone_index>\d+)\)"
         r"|G(?P<goal>\d+)\(m(?P<goal_index>\d+)\)"
@@ -215,6 +225,7 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
         r"(?P<pitch>[+-]?\d+(?:\.\d+)?)\s+(?P<yaw>[+-]?\d+(?:\.\d+)?)\s+[+-]?0(?:\.0+)?\s*'"
         r")"
     )
+    legacy_vectors = False
     for statement in statements:
         match = pattern.fullmatch(statement)
         if not match:
@@ -225,7 +236,9 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
         if kind == "custom_start":
             custom_start = int(groups["custom_start_value"])
         elif kind == "custom":
-            custom_positions.append([int(groups[f"n_{axis}"]) for axis in ("x", "y", "z")])
+            prefix = "v" if groups["v_x"] is not None else "n"
+            legacy_vectors |= prefix == "v"
+            custom_positions.append([int(groups[f"{prefix}_{axis}"]) for axis in ("x", "y", "z")])
         elif kind not in ("ignore",):
             assignments.append((0, kind or "", match))
 
@@ -238,7 +251,7 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
             f"custom markers start at m{declared_start.group(1)}, "
             f"but the BSP provides {len(markers)} Frogbot entity markers"
         )
-    if custom_positions and custom_start is None and declared_start is None:
+    if custom_positions and custom_start is None and declared_start is None and not legacy_vectors:
         ignored.add("missing custom_marker_start for custom markers")
     entity_count = len(markers)
     markers.extend({
@@ -328,9 +341,13 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
                 path["rocket_jump"] = [angles[0], angles[1], 0]
 
     return {
-        "file": qc_path.name, "format": "frogbot", "max_markers": FROGBOT_MAX_MARKERS,
+        "file": qc_path.name, "format": "fbca" if legacy_vectors else "frogbot", "max_markers": FROGBOT_MAX_MARKERS,
         "markers": markers, "ignored_commands": sorted(ignored), "death_height": None,
         "map_name": bsp_path.stem,
+        "compatibility_warnings": (
+            [("Legacy QC entity numbering and flag behavior may differ from the target engine; "
+              "verify the matching BSP and test the converted route in game.")] if legacy_vectors else []
+        ),
     }
 
 

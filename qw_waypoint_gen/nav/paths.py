@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import math
+import logging
 from collections.abc import Sequence
 
 from qw_waypoint_gen.nav.connectivity import escape_hops, find_trap_links, missing_entries
@@ -37,6 +38,8 @@ _SECTOR_COUNT = 8
 # Keeps lifts from using up the path slots of every marker around them.
 _MAX_LIFT_LINKS = 4
 _MAX_REPAIR_ROUNDS = 4
+_SPARSE_MAX_DETOUR = 1.25
+_LOG = logging.getLogger(__name__)
 
 
 def build_paths(
@@ -46,6 +49,7 @@ def build_paths(
     lifts: Sequence[Lift] = (),
     pads: Sequence[JumpPad] = (),
     flight: FlightSimulator | None = None,
+    sparse_paths: bool = False,
 ) -> list[Marker]:
     """Build the full path graph and fill each marker's P/D slots.
 
@@ -61,6 +65,7 @@ def build_paths(
         pads: Usable trigger_push jump pads; these need a flight simulator.
         flight: Simulator for flying off jump pads and test-running paths;
             without it both are skipped.
+        sparse_paths: Remove ordinary walk links with a short two-link walk alternative.
 
     Returns:
         list[Marker]: Final marker list (isolated customs removed, indices
@@ -83,9 +88,37 @@ def build_paths(
     # after it because dropping surplus paths can open new one-way regions.
     edges = _select_edges(_without_dead_ends(edges), forced_edges)
     edges = _without_dead_ends(edges)
+    if sparse_paths:
+        edges = _sparsify_walk_edges(edges, forced_edges)
     markers = _prune_isolated_customs(markers, edges)
     _write_paths(markers, edges)
     return markers
+
+
+def _sparsify_walk_edges(edges: list[NavEdge], forced_edges: list[NavEdge]) -> list[NavEdge]:
+    """Remove redundant walks without losing directed reachability or special paths."""
+    protected = {edge.link for edge in forced_edges}
+    protected.update(edge.link for edge in edges if edge.result != MoveResult.WALK or edge.flags)
+    walks: dict[int, dict[int, NavEdge]] = {}
+    for edge in edges:
+        if edge.link not in protected:
+            walks.setdefault(edge.src.index, {})[edge.dst.index] = edge
+
+    removed: set[tuple[int, int]] = set()
+    candidates = sorted(
+        (edge for outgoing in walks.values() for edge in outgoing.values()),
+        key=lambda edge: (-edge.distance, edge.src.index, edge.dst.index),
+    )
+    for edge in candidates:
+        src, dst = edge.link
+        if any(
+            dst in walks.get(via, {})
+            and first.distance + walks[via][dst].distance <= edge.distance * _SPARSE_MAX_DETOUR
+            for via, first in walks[src].items() if via != dst
+        ):
+            del walks[src][dst]
+            removed.add(edge.link)
+    return [edge for edge in edges if edge.link not in removed]
 
 
 def _links(edges: list[NavEdge]) -> list[tuple[int, int]]:
@@ -128,7 +161,9 @@ def _classify_edges(
         list[NavEdge]: Traversable directed edges.
     """
     edges: list[NavEdge] = []
-    for src in navigable:
+    for count, src in enumerate(navigable, 1):
+        if count == 1 or count % 25 == 0 or count == len(navigable):
+            _LOG.info("Classifying paths: marker %d/%d, %d candidate links", count, len(navigable), len(edges))
         if "trigger_teleport" == src.classname:
             continue
         reach = link_distance * _GAP_REACH if bot is not None else link_distance

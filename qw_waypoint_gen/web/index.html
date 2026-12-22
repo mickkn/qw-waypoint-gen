@@ -51,12 +51,17 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
   </label>
   <label class="check"><input id="rocket-jumps" type="checkbox" checked> Rocket jumps</label>
   <label class="check"><input id="center-markers" type="checkbox"> Center markers</label>
+  <label class="check"><input id="sparse-paths" type="checkbox"> Fewer redundant links (experimental)</label>
+  <label class="check"><input id="remove-islands" type="checkbox"> Remove custom-only islands</label>
   <button id="generate" type="button">Generate waypoints</button>
   <label>Or upload a route
     <input id="route" type="file" accept=".bot,.qc">
   </label>
   <label>Convert a route (.bot ↔ .qc)
     <input id="convert-route" type="file" accept=".bot,.qc">
+  </label>
+  <label>Conversion target
+    <select id="convert-target"><option value="">Automatic</option><option value="ktx">KTX (.bot)</option><option value="frogbot">Frogbot (.qc)</option></select>
   </label>
   <button id="convert" type="button">Convert and download</button>
   <span class="hint">Generated and edited routes download to your browser; the mounted maps folder is never modified.</span>
@@ -118,6 +123,8 @@ document.getElementById("generate").addEventListener("click", async event => {
         format: document.getElementById("format").value,
         rocket_jumps: document.getElementById("rocket-jumps").checked,
         center_markers: document.getElementById("center-markers").checked,
+        sparse_paths: document.getElementById("sparse-paths").checked,
+        remove_islands: document.getElementById("remove-islands").checked,
         grid: Number(document.getElementById("grid").value),
         link_distance: Number(document.getElementById("link-distance").value),
       }),
@@ -160,6 +167,8 @@ document.getElementById("convert").addEventListener("click", async event => {
   setStatus(`Converting ${file.name}…`);
   try {
     const request = {map: mapSelect.value, filename: file.name, contents: await file.text()};
+    if (document.getElementById("convert-target").value)
+      request.target = document.getElementById("convert-target").value;
     async function convert() {
       const response = await fetch("/api/convert", {
         method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(request),

@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from qw_waypoint_gen.cli import app
 from qw_waypoint_gen.nav.bot_file import BotFileError, load_bot_file, load_frogbot_qc, load_waypoint_file
+from qw_waypoint_gen.nav.conversion import convert_waypoints
 
 
 def test_load_bot_resolves_entity_and_custom_indices(tmp_path: Path, collision_bsp: bytes) -> None:
@@ -191,6 +192,29 @@ def test_aerowalk_qc_loads_sparse_marker_info(monkeypatch: pytest.MonkeyPatch) -
     assert data["markers"][2]["view_offset"] == 9
     assert data["markers"][49]["position"] == [129, 6, 248]
     assert not data["ignored_commands"]
+
+
+def test_legacy_q1q3ospdm5_example(monkeypatch: pytest.MonkeyPatch) -> None:
+    qc = Path(__file__).resolve().parents[1] / "map_q1q3ospdm5.qc"
+    if not qc.is_file():
+        pytest.skip("Optional local FBCA QC fixture is not available")
+    entities = [{
+        "index": index, "position": [index, 0, 0], "classname": "entity",
+        "custom": False, "zone": 0, "goal": 0, "flags": "", "paths": [], "position_estimated": True,
+    } for index in range(1, 66)]
+    monkeypatch.setattr("qw_waypoint_gen.nav.bot_file._entity_waypoints", lambda _: (None, entities))
+    data = load_frogbot_qc(Path("q1q3ospdm5.bsp"), qc)
+    assert data["format"] == "fbca"
+    assert len(data["markers"]) == 176
+    assert data["markers"][65]["position"] == [-128, 1301, -41]
+    assert data["markers"][175]["zone"] == 8
+    assert data["markers"][165]["paths"][0]["flags"] == "j"
+    assert not data["ignored_commands"]
+    bot, _ = convert_waypoints(data, "q1q3ospdm5", "ktx", allow_lossy=True)
+    fb2, _ = convert_waypoints(data, "q1q3ospdm5", "frogbot", allow_lossy=True)
+    assert "SetMarkerPath 176 0 175" in bot
+    assert "N(-128,1301,-41);" in fb2
+    assert "m176.P0=m175;" in fb2
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")

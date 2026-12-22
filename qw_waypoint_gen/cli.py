@@ -77,12 +77,14 @@ _ROCKET_JUMPS_HELP = (
     "Exports to KTX and Frogbot."
 )
 _CENTER_MARKERS_HELP = "Experimental: center custom markers in constrained walkable space."
+_SPARSE_PATHS_HELP = "Experimental: remove redundant walk links while preserving reachability."
+_REMOVE_ISLANDS_HELP = "Remove disconnected custom-only waypoint islands."
 
 
 def _settings(
     grid: float, link_distance: float, max_fall: float, fmt: OutputFormat, rocket_jumps: bool,
     heatmap: Path | None = None, demo_rocket_jumps: Path | None = None,
-    center_markers: bool = False,
+    center_markers: bool = False, sparse_paths: bool = False, remove_islands: bool = False,
 ) -> GenerationSettings:
     """Build generation settings for the target format."""
     if demo_rocket_jumps is not None and OutputFormat.KTX != fmt:
@@ -96,6 +98,8 @@ def _settings(
         heatmap=heatmap,
         demo_rocket_jumps=demo_rocket_jumps,
         center_markers=center_markers,
+        sparse_paths=sparse_paths,
+        remove_islands=remove_islands,
     )
 
 
@@ -115,6 +119,8 @@ def _generate_one(
     if settings.center_markers:
         summary["centered_markers"] = sum(marker.centered for marker in result.markers)
         summary["centering_fallback"] = result.centering_fallback
+    if settings.remove_islands:
+        summary["island_markers_removed"] = result.island_markers_removed
     summary["output"] = str(target)
     return summary
 
@@ -157,6 +163,8 @@ def generate(
         help="Experimental KTX only: simulate likely rocket-jump routes from an analyze-demo JSON report.",
     ),
     center_markers: bool = typer.Option(False, "--center-markers", help=_CENTER_MARKERS_HELP),
+    sparse_paths: bool = typer.Option(False, "--sparse-paths", help=_SPARSE_PATHS_HELP),
+    remove_islands: bool = typer.Option(False, "--remove-islands", help=_REMOVE_ISLANDS_HELP),
 ) -> None:
     """Generate a KTX <map>.bot (default) or Frogbot map_<map>.qc file from a compiled BSP."""
     target = out if out is not None else Path(default_output_name(bsp_file.stem.lower(), fmt))
@@ -166,7 +174,7 @@ def generate(
         raise typer.BadParameter("Output must not overwrite the demo report", param_hint="--out")
     try:
         settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps, heatmap, demo_rocket_jumps,
-                             center_markers)
+                             center_markers, sparse_paths, remove_islands)
         summary = _generate_one(bsp_file, out, settings, fmt)
     except HeatmapError as exc:
         typer.echo(f"Heatmap error: {exc}", err=True)
@@ -238,6 +246,8 @@ def visualize_bot(
         raise typer.Exit(code=1) from exc
     for name in waypoints["ignored_commands"]:
         typer.echo(f"Warning: unsupported bot command {name}", err=True)
+    for warning in waypoints.get("compatibility_warnings", []):
+        typer.echo(f"Warning: {warning}", err=True)
     typer.echo(json.dumps({"markers": len(waypoints["markers"]), "output": str(target)}, indent=2))
 
 
@@ -246,6 +256,7 @@ def convert(
     bsp_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Matching map BSP."),
     route_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Input .bot or .qc."),
     out: Path | None = typer.Option(None, "--out", "-o", help="Output file path."),
+    fmt: OutputFormat | None = typer.Option(None, "--format", "-f", help="Target format; defaults to the other format."),
     allow_lossy: bool = typer.Option(False, "--allow-lossy", help="Allow conversion that discards settings."),
     overwrite: bool = typer.Option(False, "--overwrite", help="Replace an existing output file."),
 ) -> None:
@@ -253,9 +264,9 @@ def convert(
     suffix = route_file.suffix.lower()
     if suffix not in (".bot", ".qc"):
         raise typer.BadParameter("Input must be a .bot or .qc file", param_hint="route_file")
-    fmt = OutputFormat.FROGBOT if suffix == ".bot" else OutputFormat.KTX
-    target = out or Path(default_output_name(bsp_file.stem.lower(), fmt))
-    expected_suffix = ".qc" if fmt == OutputFormat.FROGBOT else ".bot"
+    target_format = fmt or (OutputFormat.FROGBOT if suffix == ".bot" else OutputFormat.KTX)
+    target = out or Path(default_output_name(bsp_file.stem.lower(), target_format))
+    expected_suffix = ".qc" if target_format == OutputFormat.FROGBOT else ".bot"
     if target.suffix.lower() != expected_suffix:
         raise typer.BadParameter(f"Output must use the {expected_suffix} extension", param_hint="--out")
     if target.resolve() in {bsp_file.resolve(), route_file.resolve()}:
@@ -264,7 +275,7 @@ def convert(
         raise typer.BadParameter("Output already exists; use --overwrite to replace it", param_hint="--out")
     try:
         data = load_waypoint_file(bsp_file, route_file)
-        text, warnings = convert_waypoints(data, bsp_file.stem, fmt.value, allow_lossy=allow_lossy)
+        text, warnings = convert_waypoints(data, bsp_file.stem, target_format.value, allow_lossy=allow_lossy)
         target.write_text(text, encoding="utf-8", newline="\n")
     except (ConversionError, BspParseError, BotFileError, OSError, UnicodeError) as exc:
         typer.echo(f"Conversion failed: {exc}", err=True)
@@ -285,6 +296,8 @@ def batch(
     max_fall: float = typer.Option(SAFE_FALL_HEIGHT, help="Maximum fall height allowed on paths."),
     rocket_jumps: bool = typer.Option(False, "--rocket-jumps", help=_ROCKET_JUMPS_HELP),
     center_markers: bool = typer.Option(False, "--center-markers", help=_CENTER_MARKERS_HELP),
+    sparse_paths: bool = typer.Option(False, "--sparse-paths", help=_SPARSE_PATHS_HELP),
+    remove_islands: bool = typer.Option(False, "--remove-islands", help=_REMOVE_ISLANDS_HELP),
     workers: int = typer.Option(0, min=0, help="Worker processes; 0 uses CPU count minus one, 1 runs sequentially."),
 ) -> None:
     """Generate waypoint files for every .bsp in a directory.
@@ -292,7 +305,10 @@ def batch(
     Existing files (e.g. hand-made .bot files shipped with KTX) are kept unless
     --overwrite is given.
     """
-    settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps, center_markers=center_markers)
+    settings = _settings(
+        grid, link_distance, max_fall, fmt, rocket_jumps, center_markers=center_markers, sparse_paths=sparse_paths,
+        remove_islands=remove_islands,
+    )
     report: dict[str, object] = {}
     jobs: list[tuple[Path, Path]] = []
     for bsp_file in sorted(maps_dir.glob("*.bsp")):

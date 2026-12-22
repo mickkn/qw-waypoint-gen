@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ from pathlib import Path
 from qw_waypoint_gen.heatmap.preferences import load_heatmap, load_rocket_candidates
 from qw_waypoint_gen.nav.demo_rocket_jumps import add_demo_rocket_jumps
 from qw_waypoint_gen.nav.goals import assign_goals
+from qw_waypoint_gen.nav.islands import remove_custom_islands
 from qw_waypoint_gen.nav.jump_pads import build_jump_pads
 from qw_waypoint_gen.nav.lifts import build_lifts
 from qw_waypoint_gen.nav.markers import (
@@ -36,6 +38,8 @@ from qw_waypoint_gen.sim.hull_trace import HULL_POINT, CompositeTracer, HullTrac
 from qw_waypoint_gen.sim.movement import SAFE_FALL_HEIGHT, MovementSimulator
 from qw_waypoint_gen.sim.rocket_jump import RocketJumpSimulator
 
+_LOG = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class GenerationSettings:
@@ -51,6 +55,8 @@ class GenerationSettings:
         heatmap: Optional occupancy report used for local marker placement.
         demo_rocket_jumps: Optional demo report whose inferred jumps are simulated.
         center_markers: Experimentally center custom markers in constrained walkable space.
+        sparse_paths: Experimentally remove redundant ordinary walking links.
+        remove_islands: Remove disconnected custom-only islands after adding special paths.
     """
 
     grid: float = 128.0
@@ -61,6 +67,8 @@ class GenerationSettings:
     heatmap: Path | None = None
     demo_rocket_jumps: Path | None = None
     center_markers: bool = False
+    sparse_paths: bool = False
+    remove_islands: bool = False
 
 
 @dataclass
@@ -75,6 +83,7 @@ class GenerationResult:
         heatmap_fallback: True if guided placement reduced graph reachability.
         demo_rocket_jumps_added: Number of simulated demo-inferred paths added.
         centering_fallback: True if centering was reverted after losing reachability.
+        island_markers_removed: Number of custom markers removed as disconnected islands.
     """
 
     map_name: str
@@ -84,6 +93,7 @@ class GenerationResult:
     heatmap_fallback: bool = False
     demo_rocket_jumps_added: int = 0
     centering_fallback: bool = False
+    island_markers_removed: int = 0
 
 
 def _reachability(markers: list[Marker], original_indices: dict[int, int]) -> dict[int, set[int]]:
@@ -123,6 +133,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         settings = GenerationSettings()
 
     bsp_path = Path(bsp_path)
+    _LOG.info("Loading BSP map=%r", bsp_path.name)
     heatmap = load_heatmap(settings.heatmap, bsp_path.stem) if settings.heatmap is not None else None
     demo_jumps = (
         load_rocket_candidates(settings.demo_rocket_jumps, bsp_path.stem)
@@ -139,6 +150,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
 
     flight = FlightSimulator(player_tracer, sim)
 
+    _LOG.info("Placing entity and custom markers map=%r", bsp_path.name)
     entity_markers = build_entity_markers(bsp, sim)
     pads = build_jump_pads(bsp, entity_markers, sim)
     fixed_markers = entity_markers + [marker for pad in pads for marker in (pad.ground, pad.air)]
@@ -148,12 +160,17 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
     )
     lifts = build_lifts(bsp, entity_markers)
     candidates = fixed_markers + custom_markers
+    _LOG.info(
+        "Markers placed map=%r entities=%d custom=%d jump_pads=%d lifts=%d",
+        bsp_path.name, len(entity_markers), len(candidates) - len(entity_markers), len(pads), len(lifts),
+    )
     original_indices = {id(marker): marker.index for marker in candidates}
     baseline: list[Marker] | None = None
     baseline_indices: dict[int, int] = {}
     guided_seed = None
     baseline_custom: list[Marker] = []
     if any(marker.heatmap_adjusted or marker.centered for marker in custom_markers):
+        _LOG.info("Building baseline paths for placement comparison map=%r", bsp_path.name)
         baseline_custom = build_custom_markers(
             bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers
         )
@@ -162,8 +179,10 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         base_candidates = base_fixed + base_custom
         baseline_indices = {id(marker): marker.index for marker in base_candidates}
         baseline = build_paths(
-            base_candidates, sim, link_distance=settings.link_distance, lifts=base_lifts, pads=base_pads, flight=flight
+            base_candidates, sim, link_distance=settings.link_distance, lifts=base_lifts, pads=base_pads, flight=flight,
+            sparse_paths=settings.sparse_paths,
         )
+    _LOG.info("Building and validating paths map=%r", bsp_path.name)
     markers = build_paths(
         candidates,
         sim,
@@ -171,6 +190,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         lifts=lifts,
         pads=pads,
         flight=flight,
+        sparse_paths=settings.sparse_paths,
     )
     heatmap_fallback = False
     centering_fallback = False
@@ -178,6 +198,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         before = _reachability(baseline, baseline_indices)
         after = _reachability(markers, original_indices)
         if not _preserves_reachability(before, after):
+            _LOG.info("Placement reduced reachability; retrying with fewer adjustments map=%r", bsp_path.name)
             markers = baseline
             heatmap_fallback = any(marker.heatmap_adjusted for marker in custom_markers)
             centering_fallback = any(marker.centered for marker in custom_markers)
@@ -201,7 +222,7 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
                 retry_indices = {id(marker): marker.index for marker in retry}
                 trial = build_paths(
                     retry, sim, link_distance=settings.link_distance, lifts=retry_lifts,
-                    pads=retry_pads, flight=flight,
+                    pads=retry_pads, flight=flight, sparse_paths=settings.sparse_paths,
                 )
                 if _preserves_reachability(before, _reachability(trial, retry_indices)):
                     markers = trial
@@ -211,11 +232,17 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
                 count //= 2
     demo_added = 0
     if settings.rocket_jumps or demo_jumps:
+        _LOG.info("Simulating rocket jumps map=%r", bsp_path.name)
         rockets = RocketJumpSimulator(point_tracer, flight)
         demo_added = add_demo_rocket_jumps(markers, demo_jumps, sim, rockets)
     if settings.rocket_jumps:
         add_rocket_jumps(markers, sim, rockets)
         add_rocket_shortcuts(markers, sim, rockets)
+    island_markers_removed = 0
+    if settings.remove_islands:
+        markers, island_markers_removed = remove_custom_islands(markers)
+        _LOG.info("Removed %d custom island markers map=%r", island_markers_removed, bsp_path.name)
+    _LOG.info("Assigning zones and goals map=%r", bsp_path.name)
     zone_count = assign_zones(markers)
     goal_count = assign_goals(markers)
     return GenerationResult(
@@ -226,4 +253,5 @@ def generate_waypoints(bsp_path: str | Path, settings: GenerationSettings | None
         heatmap_fallback=heatmap_fallback,
         demo_rocket_jumps_added=demo_added,
         centering_fallback=centering_fallback,
+        island_markers_removed=island_markers_removed,
     )

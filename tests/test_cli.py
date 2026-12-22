@@ -91,6 +91,56 @@ def test_batch_forwards_centering_option(tmp_path: Path, monkeypatch: pytest.Mon
     assert received == [True]
 
 
+def test_batch_forwards_sparse_paths_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "map.bsp").touch()
+    received = []
+
+    def generate_one(bsp_file, target, settings, fmt):
+        received.append(settings.sparse_paths)
+        return {"problems": [], "markers_total": 0}
+
+    monkeypatch.setattr(cli, "_batch_generate_one", generate_one)
+    result = CliRunner().invoke(
+        app, ["batch", str(tmp_path), "--out-dir", str(tmp_path / "out"), "--workers", "1", "--sparse-paths"],
+    )
+    assert result.exit_code == 0, result.output
+    assert received == [True]
+
+
+def test_generate_forwards_sparse_paths_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bsp = tmp_path / "map.bsp"
+    bsp.touch()
+    received = []
+
+    def generate_one(bsp_file, target, settings, fmt):
+        received.append(settings.sparse_paths)
+        return {"problems": []}
+
+    monkeypatch.setattr(cli, "_generate_one", generate_one)
+    result = CliRunner().invoke(app, ["generate", str(bsp), "--sparse-paths"])
+    assert result.exit_code == 0, result.output
+    assert received == [True]
+
+
+@pytest.mark.parametrize("command", ["generate", "batch"])
+def test_cli_forwards_remove_islands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    bsp = tmp_path / "map.bsp"
+    bsp.touch()
+    received = []
+
+    def generate_one(bsp_file, target, settings, fmt):
+        received.append(settings.remove_islands)
+        return {"problems": [], "markers_total": 0}
+
+    monkeypatch.setattr(cli, "_generate_one" if command == "generate" else "_batch_generate_one", generate_one)
+    args = ["generate", str(bsp)] if command == "generate" else [
+        "batch", str(tmp_path), "--out-dir", str(tmp_path / "out"), "--workers", "1",
+    ]
+    result = CliRunner().invoke(app, [*args, "--remove-islands"])
+    assert result.exit_code == 0, result.output
+    assert received == [True]
+
+
 def test_batch_rejects_negative_workers(tmp_path: Path) -> None:
     result = CliRunner().invoke(
         app, ["batch", str(tmp_path), "--out-dir", str(tmp_path / "out"), "--workers", "-1"],

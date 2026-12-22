@@ -175,3 +175,43 @@ def test_dynamic_ktx_rocket_yaw_requires_loss_approval(tmp_path: Path, collision
     )
     with pytest.raises(ConversionLoss, match="dynamic KTX rocket aim"):
         convert_waypoints(load_waypoint_file(bsp, bot), "test", "frogbot")
+
+
+def test_legacy_qc_converts_to_both_formats(tmp_path: Path, collision_bsp: bytes) -> None:
+    bsp, qc, bot, fb2 = (tmp_path / name for name in ("test.bsp", "legacy.qc", "test.bot", "fb2.qc"))
+    bsp.write_bytes(collision_bsp)
+    qc.write_text(
+        '#include "maps.h"\n#ifdef MAP_test\nvoid() map_test = { '
+        "N('10 -20 30'); LSQ(); Z1(m3); m3.P0=m1; m3.D0=1024; "
+        "m3.T=2; m3.view_ofs_z=9; m3.rj_angles='65 -90 0'; };\n#endif\n",
+        encoding="utf-8",
+    )
+    data = load_waypoint_file(bsp, qc)
+    assert data["format"] == "fbca"
+    assert data["markers"][2]["position"] == [10, -20, 30]
+    assert data["ignored_commands"] == []
+    with pytest.raises(ConversionLoss, match="entity numbering"):
+        convert_waypoints(data, "test", "frogbot")
+    text, warnings = convert_waypoints(data, "test", "frogbot", allow_lossy=True)
+    assert warnings
+    fb2.write_text(text, encoding="utf-8")
+    converted = load_waypoint_file(bsp, fb2)
+    assert converted["markers"][2]["type_bits"] == 2
+    assert converted["markers"][2]["view_offset"] == 9
+    assert converted["markers"][2]["rj_angles"] == [65, -90]
+    assert converted["markers"][2]["paths"][0]["description_bits"] == 1024
+    text, warnings = convert_waypoints(data, "test", "ktx", allow_lossy=True)
+    assert any("type bits" in warning for warning in warnings)
+    bot.write_text(text, encoding="utf-8")
+    assert load_waypoint_file(bsp, bot)["markers"][2]["paths"][0]["to"] == 1
+
+
+def test_legacy_qc_cli_explicit_target(tmp_path: Path, collision_bsp: bytes) -> None:
+    bsp, qc, out = (tmp_path / name for name in ("test.bsp", "legacy.qc", "fb2.qc"))
+    bsp.write_bytes(collision_bsp)
+    qc.write_text("void() map_test = { N('1 2 3'); LSQ(); };", encoding="utf-8")
+    result = CliRunner().invoke(app, [
+        "convert", str(bsp), str(qc), "--format", "frogbot", "--out", str(out), "--allow-lossy",
+    ])
+    assert result.exit_code == 0, result.output
+    assert "N(1,2,3);" in out.read_text(encoding="utf-8")

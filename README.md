@@ -90,10 +90,35 @@ Options:
 | `--heatmap`           | none    | Generate only: experimental demo-guided custom marker placement from an `analyze-demo` JSON report      |
 | `--demo-rocket-jumps` | none    | Generate only, KTX: simulate likely rocket-jump routes from an `analyze-demo` JSON report               |
 | `--center-markers`    | off     | Experimental: center custom markers in constrained walkable space                                       |
+| `--sparse-paths`      | off     | Experimental: remove redundant walk links while preserving directed reachability                        |
+| `--remove-islands`    | off     | Remove disconnected custom-only islands while preserving map entity groups                             |
 | `--workers`           | 0       | Batch only: process count; 0 = automatic, 1 = sequential                                                |
 
 `generate` prints a JSON summary (marker/path/zone/goal counts, unreachable items,
 constraint violations) and exits nonzero if any hard engine limit is violated.
+
+### Experimental sparse paths
+
+Use `--sparse-paths` with `generate` or `batch`, or check **Fewer redundant
+links** in the web editor, to reduce visual clutter. An ordinary walk link is
+removed only when two existing ordinary walk links offer an alternative no
+more than 25% longer. Links are removed one at a time, preserving directed
+reachability; special movement and forced links are retained. The option does
+not reduce marker count or guarantee equivalent bot behavior: turning and
+triggering intermediate markers may affect movement. Compare and test routes
+in game before using them.
+
+### Removing waypoint islands
+
+Use `--remove-islands` with `generate` or `batch`, or check **Remove custom-only
+islands** in the web editor. After jump-pad, lift, teleporter and rocket-jump
+links are added, generation removes disconnected groups containing only custom
+markers. It retains the largest connected group and every group containing a
+map entity, even when those groups are disconnected from one another. A group
+connected in either direction is retained; this does not establish that bots
+can travel both ways. Unlinked entity markers remain because their indices come
+from the map. The generation summary reports how many custom markers were
+removed.
 
 ### Experimental marker centering
 
@@ -131,7 +156,7 @@ mode) and save over the generated file.
 
 ### Visualizing bot waypoints
 
-Render any KTX `.bot` or Frogbot `.qc` waypoint file against its matching BSP,
+Render a KTX `.bot`, Frogbot `.qc`, or legacy FBCA-style `.qc` waypoint file against its matching BSP,
 without requiring a demo:
 
 ```powershell
@@ -148,6 +173,9 @@ For a Frogbot file, the editor exports a separate `.edited.qc` file, preserving
 Frogbot's 350-marker capacity, view offsets and per-marker rocket-jump angle
 overrides. Sparse `MarkerInfo` comments are supported; missing entity positions
 are reconstructed from the BSP.
+Legacy QC vector-literal markers such as `N('1 2 3')` are supported. Their
+entity numbering is inferred from the BSP and may differ between FBCA and
+Frogbot; inspect the route before relying on it.
 
 Entity-marker locations are reconstructed from the BSP and snapped to the
 player hull where possible; some are estimates. Explicit view offsets are
@@ -198,11 +226,15 @@ using the matching BSP to reconstruct entity-marker numbering:
 ```powershell
 qw-wpgen convert maps\dm4.bsp dm4.bot --out map_dm4.qc
 qw-wpgen convert maps\dm4.bsp map_dm4.qc --out dm4.converted.bot
+qw-wpgen convert maps\dm4.bsp legacy_dm4.qc --format frogbot --out map_dm4.qc --allow-lossy
 ```
 
 Without `--out`, the output is `map_<map>.qc` or `<map>.bot` in the current
 directory. Existing files are protected unless `--overwrite` is supplied;
 inputs are never overwritten.
+Legacy vector-literal QC defaults to KTX output; use `--format frogbot` for
+Frogbot QC. Conversion requires acknowledging the compatibility warning with
+`--allow-lossy`: entity numbering and flag behavior can differ by engine.
 
 The formats cannot represent every setting in each other. Conversion stops and
 lists any settings it would lose, including unsupported commands, incompatible
@@ -249,7 +281,8 @@ To convert a saved route, select its matching map, choose the file under
 **Convert a route**, and select **Convert and download**. If settings cannot be
 represented, the browser lists them and asks for confirmation before producing
 a lossy conversion. This converts the uploaded file, not unsaved editor changes;
-export those changes first.
+export those changes first. Select **Frogbot (.qc)** under **Conversion target**
+to convert legacy vector-literal QC directly to Frogbot QC.
 
 To run without Docker, install the package and set the maps directory:
 

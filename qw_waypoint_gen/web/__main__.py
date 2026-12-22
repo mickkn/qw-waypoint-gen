@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import logging
 from pathlib import Path
 
 from qw_waypoint_gen.web.server import create_server
@@ -10,6 +11,7 @@ from qw_waypoint_gen.web.server import create_server
 
 def main() -> None:
     """Serve the web editor and waypoint API."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     host = os.environ.get("WAYPOINT_WEB_HOST", "0.0.0.0")
     port = int(os.environ.get("WAYPOINT_WEB_PORT", "8080"))
     maps_dir = Path(os.environ.get("WAYPOINT_MAPS_DIR", "/maps"))

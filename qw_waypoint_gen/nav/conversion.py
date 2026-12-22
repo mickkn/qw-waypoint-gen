@@ -36,7 +36,7 @@ def convert_waypoints(
 ) -> tuple[str, list[str]]:
     """Render a loaded graph in the other format, reporting any discarded settings."""
     source = data["format"]
-    if target not in ("ktx", "frogbot") or source not in ("ktx", "frogbot") or target == source:
+    if target not in ("ktx", "frogbot") or source not in ("ktx", "frogbot", "fbca") or target == source:
         raise ConversionError("Choose the other waypoint format as the conversion target")
     markers = data["markers"]
     limit = KTX_MAX_MARKERS if target == "ktx" else FROGBOT_MAX_MARKERS
@@ -51,14 +51,15 @@ def convert_waypoints(
     if target == "frogbot" and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", f"map_{qc_name}", flags=re.ASCII):
         raise ConversionError("Map name cannot be represented as a QuakeC function name")
 
-    warnings = [f"Unsupported source command: {item}" for item in data["ignored_commands"]]
+    warnings = list(data.get("compatibility_warnings", []))
+    warnings.extend(f"Unsupported source command: {item}" for item in data["ignored_commands"])
     if target == "frogbot" and data.get("death_height") is not None:
         warnings.append("KTX map death height cannot be represented in Frogbot")
     for marker in markers:
         index = marker["index"]
         if not 0 <= marker["zone"] <= 24 or not 0 <= marker["goal"] <= 24:
             raise ConversionError(f"Marker {index} has a zone or goal outside the supported range 0-24")
-        if target == "frogbot":
+        if target == "frogbot" and source == "ktx":
             if "n" in marker["flags"]:
                 warnings.append(f"Marker {index}: KTX no-touch flag cannot be represented in Frogbot")
             if "view_offset" in marker:
@@ -84,7 +85,7 @@ def convert_waypoints(
                         source_aims.add((pitch, (aim[1] + 180) % 360 - 180))
             if len(source_aims) > 1:
                 warnings.append(f"Marker {index}: Frogbot cannot store different rocket aims for each path")
-        else:
+        elif target == "ktx":
             if "view_offset" in marker:
                 warnings.append(f"Marker {index}: Frogbot view offset conversion to KTX is not supported")
             unknown_type = marker.get("type_bits", 0) & ~sum(_MARKER_BITS.values())
@@ -149,24 +150,31 @@ def convert_waypoints(
                 lines.append(f"Z{marker['zone']}(m{index});")
             if marker["goal"]:
                 lines.append(f"G{marker['goal']}(m{index});")
-            bits = sum(bit for flag, bit in _MARKER_BITS.items() if flag in marker["flags"])
+            bits = (marker.get("type_bits", 0) if source == "fbca" else
+                    sum(bit for flag, bit in _MARKER_BITS.items() if flag in marker["flags"]))
             if bits:
                 lines.append(f"m{index}.T={bits};")
+            if source == "fbca" and "view_offset" in marker:
+                lines.append(f"m{index}.view_ofs_z={_qc_number(marker['view_offset'])};")
             aims: set[tuple[float, float] | None] = set()
             for path in marker["paths"]:
                 slot = path["slot"]
                 lines.append(f"m{index}.P{slot}=m{path['to']};")
-                bits = sum(bit for flag, bit in _PATH_BITS.items() if flag in path["flags"])
+                bits = (path.get("description_bits", 0) if source == "fbca" else
+                        sum(bit for flag, bit in _PATH_BITS.items() if flag in path["flags"]))
                 if bits:
                     lines.append(f"m{index}.D{slot}={bits};")
-                if "r" in path["flags"]:
+                if source == "ktx" and "r" in path["flags"]:
                     aim = path.get("rocket_jump")
                     if aim and aim[1] > 0:
                         pitch = aim[0] if aim[0] > 0 else 78.25
                         aims.add((pitch, (aim[1] + 180) % 360 - 180))
                     else:
                         aims.add(None)
-            if len(aims) == 1:
+            if source == "fbca" and "rj_angles" in marker:
+                pitch, yaw = marker["rj_angles"]
+                lines.append(f"m{index}.rj_angles='{_qc_number(pitch)} {_qc_number(yaw)} 0';")
+            elif len(aims) == 1:
                 aim = next(iter(aims))
                 if aim is not None:
                     pitch, yaw = aim

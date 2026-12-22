@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import tempfile
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -72,10 +73,13 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
         except ConversionLoss as exc:
+            _LOG.info("Conversion requires confirmation: %d warnings", len(exc.warnings))
             self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc), "warnings": exc.warnings})
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError, TypeError) as exc:
+            _LOG.warning("Request %s rejected: %s", route, type(exc).__name__)
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except (BspParseError, BotFileError, ZoneAssignmentError, OSError) as exc:
+            _LOG.warning("Request %s failed: %s", route, type(exc).__name__)
             self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
         except Exception:  # noqa: BLE001
             _LOG.exception("Waypoint web request failed")
@@ -141,6 +145,8 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
         settings = GenerationSettings(
             rocket_jumps=self._boolean(data, "rocket_jumps", True),
             center_markers=self._boolean(data, "center_markers", False),
+            sparse_paths=self._boolean(data, "sparse_paths", False),
+            remove_islands=self._boolean(data, "remove_islands", False),
             grid=self._number(data, "grid", 128.0, minimum=16.0, maximum=1024.0),
             link_distance=self._number(data, "link_distance", 400.0, minimum=64.0, maximum=2048.0),
             max_fall_height=self._number(
@@ -149,8 +155,15 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             max_markers=FROGBOT_MAX_MARKERS if fmt == "frogbot" else KTX_MAX_MARKERS,
         )
         if not self.server.generation_lock.acquire(blocking=False):
+            _LOG.warning("Generation busy; request for %r rejected", bsp_path.name)
             self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Another map is being generated; try again shortly"})
             return
+        started = time.monotonic()
+        _LOG.info(
+            "Generating map=%r format=%s grid=%g link_distance=%g rocket_jumps=%s center=%s sparse=%s islands=%s",
+            bsp_path.name, fmt, settings.grid, settings.link_distance, settings.rocket_jumps,
+            settings.center_markers, settings.sparse_paths, settings.remove_islands,
+        )
         try:
             result = generate_waypoints(bsp_path, settings)
         finally:
@@ -164,6 +177,8 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
                 write_ktx_bot(route_path, result.map_name, result.markers)
             waypoints = load_waypoint_file(bsp_path, route_path)
         summary = summarize(result.markers, result.zone_count, result.goal_count, settings.max_markers)
+        if settings.remove_islands:
+            summary["island_markers_removed"] = result.island_markers_removed
         report = {
             "map": result.map_name,
             "cell_size": 64,
@@ -172,12 +187,19 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             "waypoint_only": True,
             "generation_summary": summary,
         }
+        _LOG.info(
+            "Generation complete map=%r elapsed=%.1fs markers=%d paths=%d islands_removed=%d; rendering viewer",
+            bsp_path.name, time.monotonic() - started, len(result.markers),
+            sum(len(marker.paths) for marker in result.markers), result.island_markers_removed,
+        )
         self._html(report, bsp_path)
+        _LOG.info("Viewer ready map=%r elapsed=%.1fs", bsp_path.name, time.monotonic() - started)
 
     def _visualize(self, body: bytes) -> None:
         data = self._json_request(body)
         bsp_path = self._map_path(data.get("map"))
         waypoints = self._load_upload(data, bsp_path)
+        _LOG.info("Visualizing map=%r format=%s markers=%d", bsp_path.name, waypoints["format"], len(waypoints["markers"]))
         report = {
             "map": bsp_path.stem.lower(),
             "cell_size": 64,
@@ -209,10 +231,15 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
         data = self._json_request(body)
         bsp_path = self._map_path(data.get("map"))
         waypoints = self._load_upload(data, bsp_path)
-        target = "frogbot" if waypoints["format"] == "ktx" else "ktx"
+        target = data.get("target")
+        if target is None:
+            target = "frogbot" if waypoints["format"] == "ktx" else "ktx"
+        if target not in ("ktx", "frogbot"):
+            raise ValueError("Target format must be ktx or frogbot")
         text, warnings = convert_waypoints(
             waypoints, bsp_path.stem, target, allow_lossy=self._boolean(data, "allow_lossy", False)
         )
+        _LOG.info("Converted map=%r source=%s target=%s warnings=%d", bsp_path.name, waypoints["format"], target, len(warnings))
         filename = f"map_{bsp_path.stem.lower()}.qc" if target == "frogbot" else f"{bsp_path.stem.lower()}.bot"
         self._json(HTTPStatus.OK, {"filename": filename, "contents": text, "warnings": warnings})
 
@@ -250,6 +277,8 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, fmt: str, *args: object) -> None:
+        if urlsplit(self.path).path == "/api/health":
+            return
         _LOG.info("%s - %s", self.address_string(), fmt % args)
 
 

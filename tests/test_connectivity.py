@@ -15,11 +15,11 @@ import pytest
 from qw_waypoint_gen.geom.vector import Vec3, vec3
 from qw_waypoint_gen.models import Entity
 from qw_waypoint_gen.nav.connectivity import escape_hops, find_trap_links, largest_region, missing_entries
-from qw_waypoint_gen.nav.edges import D_VERTICAL_PLATFORM
+from qw_waypoint_gen.nav.edges import D_VERTICAL_PLATFORM, NavEdge
 from qw_waypoint_gen.nav.jump_pads import _push_velocity
 from qw_waypoint_gen.nav.lifts import Lift
 from qw_waypoint_gen.nav.markers import Marker
-from qw_waypoint_gen.nav.paths import build_paths
+from qw_waypoint_gen.nav.paths import _sparsify_walk_edges, build_paths
 from qw_waypoint_gen.parsers.bsp_parser import (
     CONTENTS_EMPTY,
     CONTENTS_LAVA,
@@ -158,6 +158,61 @@ def test_lift_connects_lower_and_upper_floor() -> None:
     assert [3] == plat.paths
     assert not plat.path_flags
     assert [2] == high.paths
+
+
+def test_sparse_paths_reduce_redundant_walks_and_preserve_reachability() -> None:
+    markers = [_marker(index, (index - 1) * 100.0) for index in range(1, 6)]
+    links = {(a, b) for a in range(1, 6) for b in range(1, 6) if a != b}
+    edges = [
+        NavEdge(markers[a - 1], markers[b - 1], MoveResult.WALK, abs(a - b) * 100.0)
+        for a, b in sorted(links)
+    ]
+    sparse = _sparsify_walk_edges(edges, [])
+    assert len(sparse) == 8
+    assert {edge.link for edge in sparse} == {
+        (a, b) for a, b in links if abs(a - b) == 1
+    }
+
+    def reachable(start: int, pairs: set[tuple[int, int]]) -> set[int]:
+        seen, pending = set(), [start]
+        while pending:
+            node = pending.pop()
+            if node not in seen:
+                seen.add(node)
+                pending.extend(b for a, b in pairs if a == node)
+        return seen
+
+    remaining = {edge.link for edge in sparse}
+    assert all(reachable(node, remaining) == reachable(node, links) for node in range(1, 6))
+
+
+def test_sparse_paths_preserve_special_edges_and_expensive_detours() -> None:
+    a, b, c = (_marker(index, (index - 1) * 100.0) for index in range(1, 4))
+    direct = NavEdge(a, c, MoveResult.WALK, 200)
+    ab = NavEdge(a, b, MoveResult.WALK, 100)
+    bc = NavEdge(b, c, MoveResult.WALK, 100)
+    assert direct in _sparsify_walk_edges([direct, ab, bc], [direct])
+    assert direct in _sparsify_walk_edges(
+        [direct, ab, NavEdge(b, c, MoveResult.WALK, 100, D_VERTICAL_PLATFORM)], []
+    )
+    assert direct in _sparsify_walk_edges([direct, ab, NavEdge(b, c, MoveResult.JUMP, 100)], [])
+    assert direct in _sparsify_walk_edges([direct, ab, NavEdge(c, b, MoveResult.WALK, 100)], [])
+    assert direct in _sparsify_walk_edges([direct, ab, NavEdge(b, c, MoveResult.WALK, 151)], [])
+    special = NavEdge(a, c, MoveResult.JUMP, 200)
+    assert special in _sparsify_walk_edges([special, ab, bc], [])
+    flagged = NavEdge(a, c, MoveResult.WALK, 200, D_VERTICAL_PLATFORM)
+    assert flagged in _sparsify_walk_edges([flagged, ab, bc], [])
+
+
+def test_sparse_build_paths_is_opt_in() -> None:
+    links = {(a, b) for a in range(1, 5) for b in range(1, 5) if a != b}
+    dense_markers = [_marker(index, index * 50.0) for index in range(1, 5)]
+    sparse_markers = [_marker(index, index * 50.0) for index in range(1, 5)]
+    dense = build_paths(dense_markers, _ScriptedSim(dense_markers, links))
+    sparse = build_paths(sparse_markers, _ScriptedSim(sparse_markers, links), sparse_paths=True)
+    assert sum(len(marker.paths) for marker in dense) == 12
+    assert sum(len(marker.paths) for marker in sparse) == 6
+    assert largest_region((marker.index, dst) for marker in sparse for dst in marker.paths) == {1, 2, 3, 4}
 
 
 @pytest.mark.parametrize(

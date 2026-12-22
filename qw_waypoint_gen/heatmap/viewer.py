@@ -262,6 +262,8 @@ if (waypointData) {
   document.getElementById("waypoint-summary").textContent =
     `${waypointData.file}: ${waypoints.length} markers. Cyan: custom; yellow: entity; red: selected. ` +
     "Arrows show path direction; orange indicates flagged paths. Click a marker for details." +
+    (data.report.generation_summary && data.report.generation_summary.island_markers_removed !== undefined
+      ? ` Removed ${data.report.generation_summary.island_markers_removed} custom island markers.` : "") +
     (waypointData.ignored_commands.length ? ` Unsupported commands: ${waypointData.ignored_commands.join(", ")}.` : "");
 }
 function waypointVisible(marker) {
