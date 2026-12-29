@@ -30,6 +30,7 @@ from qw_waypoint_gen.nav.conversion import ConversionError, convert_waypoints
 from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS, KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.zones import ZoneAssignmentError
 from qw_waypoint_gen.parsers.bsp_parser import BspParseError
+from qw_waypoint_gen.parsers.entity_parser import find_ent_file
 from qw_waypoint_gen.sim.movement import SAFE_FALL_HEIGHT
 from qw_waypoint_gen.validation.checks import summarize
 
@@ -81,6 +82,8 @@ _SPARSE_PATHS_HELP = "Experimental: remove redundant walk links while preserving
 _REMOVE_ISLANDS_HELP = "Remove disconnected custom-only waypoint islands."
 _ROUTE_BACKBONE_HELP = "Experimental: simplify custom markers and walking links into route backbones."
 _CORRIDOR_CENTERING_HELP = "Experimental: center custom markers between corridor walls."
+_CTF_HELP = "CTF map: mark flags and team spawns, preferring ctf/<map>.ent over <map>.ent."
+_CTF_ENT_HELP = "Route was made for CTF: prefer ctf/<map>.ent over <map>.ent."
 
 
 def _settings(
@@ -89,6 +92,7 @@ def _settings(
     center_markers: bool = False, sparse_paths: bool = False, remove_islands: bool = False,
     route_backbone: bool = False,
     corridor_centering: bool = False,
+    ctf: bool = False,
 ) -> GenerationSettings:
     """Build generation settings for the target format."""
     if demo_rocket_jumps is not None and OutputFormat.KTX != fmt:
@@ -106,6 +110,7 @@ def _settings(
         remove_islands=remove_islands,
         route_backbone=route_backbone,
         corridor_centering=corridor_centering,
+        ctf=ctf,
     )
 
 
@@ -127,6 +132,11 @@ def _generate_one(
         summary["centering_fallback"] = result.centering_fallback
     if settings.remove_islands:
         summary["island_markers_removed"] = result.island_markers_removed
+    if result.entity_file is not None:
+        summary["entity_file"] = str(result.entity_file)
+    if settings.ctf:
+        summary["ctf_markers"] = result.ctf_markers
+        summary["missing_flags"] = list(result.missing_flags)
     summary["output"] = str(target)
     return summary
 
@@ -173,6 +183,7 @@ def generate(
     remove_islands: bool = typer.Option(False, "--remove-islands", help=_REMOVE_ISLANDS_HELP),
     route_backbone: bool = typer.Option(False, "--route-backbone", help=_ROUTE_BACKBONE_HELP),
     corridor_centering: bool = typer.Option(False, "--corridor-centering", help=_CORRIDOR_CENTERING_HELP),
+    ctf: bool = typer.Option(False, "--ctf", help=_CTF_HELP),
 ) -> None:
     """Generate a KTX <map>.bot (default) or Frogbot map_<map>.qc file from a compiled BSP."""
     target = out if out is not None else Path(default_output_name(bsp_file.stem.lower(), fmt))
@@ -182,7 +193,7 @@ def generate(
         raise typer.BadParameter("Output must not overwrite the demo report", param_hint="--out")
     try:
         settings = _settings(grid, link_distance, max_fall, fmt, rocket_jumps, heatmap, demo_rocket_jumps,
-                             center_markers, sparse_paths, remove_islands, route_backbone, corridor_centering)
+                             center_markers, sparse_paths, remove_islands, route_backbone, corridor_centering, ctf)
         summary = _generate_one(bsp_file, out, settings, fmt)
     except HeatmapError as exc:
         typer.echo(f"Heatmap error: {exc}", err=True)
@@ -212,7 +223,7 @@ def analyze_demo(
     try:
         heatmap = analyze_demos(bsp_file, demos, analyzer, cell_size)
         if bot is not None:
-            heatmap["waypoints"] = load_waypoint_file(bsp_file, bot)
+            heatmap["waypoints"] = load_waypoint_file(bsp_file, bot, find_ent_file(bsp_file))
         surfaces = map_surfaces(bsp_file)
         html_path.write_text(render_heatmap(heatmap, surfaces), encoding="utf-8")
         json_path.write_text(json.dumps(heatmap, indent=2, allow_nan=False) + "\n", encoding="utf-8")
@@ -239,13 +250,14 @@ def visualize_bot(
     bsp_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="Matching map BSP."),
     bot_file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, help="KTX .bot or Frogbot .qc file."),
     out: Path | None = typer.Option(None, "--out", "-o", help="HTML output; defaults to <map>.waypoints.html."),
+    ctf: bool = typer.Option(False, "--ctf", help=_CTF_ENT_HELP),
 ) -> None:
     """Render a KTX .bot or Frogbot .qc waypoint file on an interactive 3D map."""
     target = out or Path(f"{bsp_file.stem.lower()}.waypoints.html")
     if target.resolve() in {bsp_file.resolve(), bot_file.resolve()}:
         raise typer.BadParameter("Output must not overwrite an input file", param_hint="--out")
     try:
-        waypoints = load_waypoint_file(bsp_file, bot_file)
+        waypoints = load_waypoint_file(bsp_file, bot_file, find_ent_file(bsp_file, ctf))
         report = {"map": bsp_file.stem, "cell_size": 64, "cells": [], "waypoints": waypoints,
                   "waypoint_only": True}
         target.write_text(render_heatmap(report, map_surfaces(bsp_file)), encoding="utf-8")
@@ -267,6 +279,7 @@ def convert(
     fmt: OutputFormat | None = typer.Option(None, "--format", "-f", help="Target format; defaults to the other format."),
     allow_lossy: bool = typer.Option(False, "--allow-lossy", help="Allow conversion that discards settings."),
     overwrite: bool = typer.Option(False, "--overwrite", help="Replace an existing output file."),
+    ctf: bool = typer.Option(False, "--ctf", help=_CTF_ENT_HELP),
 ) -> None:
     """Convert between KTX .bot and Frogbot .qc using the matching BSP."""
     suffix = route_file.suffix.lower()
@@ -282,7 +295,7 @@ def convert(
     if target.exists() and not overwrite:
         raise typer.BadParameter("Output already exists; use --overwrite to replace it", param_hint="--out")
     try:
-        data = load_waypoint_file(bsp_file, route_file)
+        data = load_waypoint_file(bsp_file, route_file, find_ent_file(bsp_file, ctf))
         text, warnings = convert_waypoints(data, bsp_file.stem, target_format.value, allow_lossy=allow_lossy)
         target.write_text(text, encoding="utf-8", newline="\n")
     except (ConversionError, BspParseError, BotFileError, OSError, UnicodeError) as exc:
@@ -309,6 +322,7 @@ def batch(
     route_backbone: bool = typer.Option(False, "--route-backbone", help=_ROUTE_BACKBONE_HELP),
     corridor_centering: bool = typer.Option(False, "--corridor-centering", help=_CORRIDOR_CENTERING_HELP),
     workers: int = typer.Option(0, min=0, help="Worker processes; 0 uses CPU count minus one, 1 runs sequentially."),
+    ctf: bool = typer.Option(False, "--ctf", help=_CTF_HELP),
 ) -> None:
     """Generate waypoint files for every .bsp in a directory.
 
@@ -320,6 +334,7 @@ def batch(
         remove_islands=remove_islands,
         route_backbone=route_backbone,
         corridor_centering=corridor_centering,
+        ctf=ctf,
     )
     report: dict[str, object] = {}
     jobs: list[tuple[Path, Path]] = []

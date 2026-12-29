@@ -310,7 +310,7 @@ def _prune_isolated_customs(markers: list[Marker], edges: list[NavEdge]) -> list
         connected.add(id(edge.src))
         connected.add(id(edge.dst))
 
-    kept = [m for m in markers if not m.is_custom or id(m) in connected]
+    kept = [m for m in markers if not m.is_custom or m.keep or id(m) in connected]
     next_custom = sum(1 for m in kept if not m.is_custom) + 1
     for marker in kept:
         if marker.is_custom:

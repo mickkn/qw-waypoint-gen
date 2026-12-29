@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from qw_waypoint_gen.heatmap.preferences import load_heatmap, load_rocket_candidates
+from qw_waypoint_gen.nav.ctf import build_ctf_markers, missing_flags
 from qw_waypoint_gen.nav.demo_rocket_jumps import add_demo_rocket_jumps
 from qw_waypoint_gen.nav.goals import assign_goals
 from qw_waypoint_gen.nav.islands import remove_custom_islands
@@ -34,6 +35,7 @@ from qw_waypoint_gen.nav.rocket_jumps import add_rocket_jumps
 from qw_waypoint_gen.nav.rocket_shortcuts import add_rocket_shortcuts
 from qw_waypoint_gen.nav.zones import assign_zones
 from qw_waypoint_gen.parsers.bsp_parser import QuakeBsp
+from qw_waypoint_gen.parsers.entity_parser import find_ent_file
 from qw_waypoint_gen.sim.flight import FlightSimulator
 from qw_waypoint_gen.sim.hull_trace import HULL_POINT, CompositeTracer, HullTracer
 from qw_waypoint_gen.sim.movement import SAFE_FALL_HEIGHT, MovementSimulator
@@ -60,6 +62,7 @@ class GenerationSettings:
         remove_islands: Remove disconnected custom-only islands after adding special paths.
         route_backbone: Experimentally simplify the generated waypoint graph.
         corridor_centering: Experimentally center custom markers between corridor walls.
+        ctf: Prefer the ctf/ .ent override and add markers at flags and team spawns.
     """
 
     grid: float = 128.0
@@ -74,6 +77,7 @@ class GenerationSettings:
     remove_islands: bool = False
     route_backbone: bool = False
     corridor_centering: bool = False
+    ctf: bool = False
 
 
 @dataclass
@@ -89,6 +93,9 @@ class GenerationResult:
         demo_rocket_jumps_added: Number of simulated demo-inferred paths added.
         centering_fallback: True if centering was reverted after losing reachability.
         island_markers_removed: Number of custom markers removed as disconnected islands.
+        ctf_markers: Number of markers added for flags and team spawns.
+        entity_file: .ent override used instead of the BSP entities.
+        missing_flags: Flag classnames a CTF map lacks.
     """
 
     map_name: str
@@ -99,6 +106,9 @@ class GenerationResult:
     demo_rocket_jumps_added: int = 0
     centering_fallback: bool = False
     island_markers_removed: int = 0
+    ctf_markers: int = 0
+    entity_file: Path | None = None
+    missing_flags: tuple[str, ...] = ()
 
 
 def _reachability(markers: list[Marker], original_indices: dict[int, int]) -> dict[int, set[int]]:
@@ -166,7 +176,11 @@ def generate_waypoints(
         load_rocket_candidates(settings.demo_rocket_jumps, bsp_path.stem)
         if settings.demo_rocket_jumps is not None else []
     )
-    bsp = QuakeBsp.load(bsp_path)
+    entity_file = find_ent_file(bsp_path, settings.ctf)
+    if entity_file is not None:
+        stage(f"Using entity file {entity_file.name}")
+        _LOG.info("Using entity override map=%r file=%r", bsp_path.name, str(entity_file))
+    bsp = QuakeBsp.load(bsp_path, entity_file)
     player_tracer = CompositeTracer.for_player(bsp, static_solid_models(bsp))
     point_tracer = HullTracer.for_world_hull(bsp, HULL_POINT)
     sim = MovementSimulator(
@@ -182,6 +196,8 @@ def generate_waypoints(
     entity_markers = build_entity_markers(bsp, sim)
     pads = build_jump_pads(bsp, entity_markers, sim)
     fixed_markers = entity_markers + [marker for pad in pads for marker in (pad.ground, pad.air)]
+    ctf_markers = build_ctf_markers(bsp, sim, fixed_markers) if settings.ctf else []
+    fixed_markers = fixed_markers + ctf_markers
     custom_markers = build_custom_markers(
         bsp, sim, fixed_markers, grid=settings.grid, max_total=settings.max_markers, heatmap=heatmap,
         center_markers=settings.center_markers,
@@ -300,4 +316,7 @@ def generate_waypoints(
         demo_rocket_jumps_added=demo_added,
         centering_fallback=centering_fallback,
         island_markers_removed=island_markers_removed,
+        ctf_markers=len(ctf_markers),
+        entity_file=entity_file,
+        missing_flags=tuple(missing_flags(bsp)) if settings.ctf else (),
     )

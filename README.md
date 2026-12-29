@@ -178,6 +178,22 @@ directory. When `k_entityfile` is set, it looks for that name instead. Bots only
 routes in deathmatch (not CTF or race). Once the file is in place, change map and
 `/botcommand add`.
 
+### Entity override files
+
+If `<map>.ent` exists beside the BSP, it replaces the BSP entities for all
+commands and the web editor. With `--ctf` (or **CTF support**), `ctf/<map>.ent`
+takes precedence. An `.ent` file can change marker numbering, so have the server
+load the same file.
+
+### CTF maps
+
+Use `--ctf` with `generate` or `batch`, or check **CTF support** in the web editor.
+It adds custom markers at flags (`item_flag_team1`/`2`) and team spawns
+(`info_player_team1`/`2`) that graph cleanup keeps, and reports missing flags.
+Also pass `--ctf` to `convert` and `visualize-bot` for CTF routes, so they pick
+the same `.ent` file. This only adds navigation: it does not teach bots to play CTF, and
+KTX writes and reads the same `<map>.bot` name in every mode.
+
 To refine a generated route, use KTX's in-game bot editor (`set k_fb_options 2`, editor
 mode) and save over the generated file.
 

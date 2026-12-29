@@ -36,8 +36,17 @@ function openPage(response) {
     Blob, TextDecoder, Number, JSON, window: {},
   });
   vm.runInContext(script, context);
-  return {element, statuses};
+  return {element, statuses, context};
 }
+
+test("map filter matches substrings case-insensitively", () => {
+  const {context} = openPage();
+  const maps = ["dm4.bsp", "ctf/E1M2.bsp", "q1q3wcp9_beta1.bsp"].map(label => ({label}));
+  const labels = query => Array.from(context.matchMaps(maps, query), map => map.label);
+  assert.deepEqual(labels("e1m"), ["ctf/E1M2.bsp"]);
+  assert.deepEqual(labels("4.b"), ["dm4.bsp"]);
+  assert.equal(labels("").length, 3);
+});
 
 function streamResponse(chunks) {
   let index = 0;

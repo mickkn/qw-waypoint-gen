@@ -99,6 +99,7 @@ def test_web_lists_maps_and_serves_editor(web_server) -> None:
     _assert_button_titles(body, {"generate", "convert"})
     _assert_checkbox_titles(body, {
         "rocket-jumps", "center-markers", "sparse-paths", "remove-islands", "route-backbone", "corridor-centering",
+        "ctf",
     })
 
     status, _, body = _request(server, "GET", "/api/maps")

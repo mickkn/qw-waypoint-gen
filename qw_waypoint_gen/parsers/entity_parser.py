@@ -10,11 +10,28 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from qw_waypoint_gen.geom.vector import vec3
 from qw_waypoint_gen.models import Entity
 
 _KEYVAL_RE = re.compile(r'"([^"]+)"\s+"([^"]*)"')
+
+
+def find_ent_file(bsp_path: Path, ctf: bool = False) -> Path | None:
+    """Return the .ent override KTX would load for a map, if any.
+
+    Args:
+        bsp_path: Path to the .bsp file.
+        ctf: Prefer "ctf/<map>.ent", as KTX does in CTF mode.
+
+    Returns:
+        Path | None: The .ent file next to the BSP replacing its entities.
+    """
+    candidates = [bsp_path.with_suffix(".ent")]
+    if ctf:
+        candidates.insert(0, bsp_path.parent / "ctf" / f"{bsp_path.stem}.ent")
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
 
 
 def parse_entity_lump(text: str) -> list[Entity]:

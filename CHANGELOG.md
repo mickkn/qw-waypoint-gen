@@ -17,6 +17,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- **Map filtering**: type in the web editor's map dropdown to filter it.
+- **Entity override files**: `<map>.ent` beside the BSP replaces its entities.
+- **CTF support**: `--ctf` and a web editor checkbox mark flags and team spawns,
+  prefer `ctf/<map>.ent`, and report missing flags.
 - Added descriptive hover tooltips to workshop, viewer and waypoint editor buttons and checkboxes.
 - **Web generation progress**: show live phases and per-step marker and link
   progress while the waypoint graph and viewer are being prepared.

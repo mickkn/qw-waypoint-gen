@@ -282,6 +282,12 @@ if (waypointData) {
     (data.report.generation_summary && data.report.generation_summary.centered_markers !== undefined
       ? ` Centered ${data.report.generation_summary.centered_markers} markers` +
         (data.report.generation_summary.centering_fallback ? " (some moves reverted)." : ".") : "") +
+    (data.report.generation_summary && data.report.generation_summary.entity_file
+      ? ` Entities from ${data.report.generation_summary.entity_file}.` : "") +
+    (data.report.generation_summary && data.report.generation_summary.ctf_markers !== undefined
+      ? ` Added ${data.report.generation_summary.ctf_markers} CTF markers.` +
+        (data.report.generation_summary.missing_flags.length
+          ? ` WARNING: missing ${data.report.generation_summary.missing_flags.join(", ")}.` : "") : "") +
     (waypointData.ignored_commands.length ? ` Unsupported commands: ${waypointData.ignored_commands.join(", ")}.` : "");
 }
 function waypointVisible(marker) {

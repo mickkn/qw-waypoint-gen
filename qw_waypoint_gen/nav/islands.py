@@ -33,7 +33,7 @@ def remove_custom_islands(markers: list[Marker]) -> tuple[list[Marker], int]:
     main = max(components, key=lambda group: (len(group), -min(group)))
     keep = set(main) if len(main) > 1 else set()
     for component in components:
-        if any(not by_index[index].is_custom for index in component):
+        if any(not by_index[index].is_custom or by_index[index].keep for index in component):
             keep.update(component)
 
     retained = [marker for marker in markers if marker.index in keep]

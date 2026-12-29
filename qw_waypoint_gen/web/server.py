@@ -24,6 +24,7 @@ from qw_waypoint_gen.nav.conversion import ConversionLoss, convert_waypoints
 from qw_waypoint_gen.nav.markers import FROGBOT_MAX_MARKERS, KTX_MAX_MARKERS
 from qw_waypoint_gen.nav.zones import ZoneAssignmentError
 from qw_waypoint_gen.parsers.bsp_parser import BspParseError
+from qw_waypoint_gen.parsers.entity_parser import find_ent_file
 from qw_waypoint_gen.sim.movement import SAFE_FALL_HEIGHT
 from qw_waypoint_gen.validation.checks import summarize
 
@@ -138,6 +139,12 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("The selected BSP map does not exist")
         return path
 
+    def _entity_file(self, bsp_path: Path, ctf: bool) -> Path | None:
+        entity_file = find_ent_file(bsp_path, ctf)
+        if entity_file is not None and not entity_file.resolve().is_relative_to(self.server.maps_dir):
+            raise ValueError("Entity file must stay inside the mounted maps folder")
+        return entity_file
+
     def _generate(self, body: bytes, *, stream: bool = False) -> None:
         data = self._json_request(body)
         bsp_path = self._map_path(data.get("map"))
@@ -157,7 +164,9 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
                 data, "max_fall", SAFE_FALL_HEIGHT, minimum=0.0, maximum=4096.0
             ),
             max_markers=FROGBOT_MAX_MARKERS if fmt == "frogbot" else KTX_MAX_MARKERS,
+            ctf=self._boolean(data, "ctf", False),
         )
+        self._entity_file(bsp_path, settings.ctf)
         if not self.server.generation_lock.acquire(blocking=False):
             _LOG.warning("Generation busy; request for %r rejected", bsp_path.name)
             self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Another map is being generated; try again shortly"})
@@ -224,8 +233,13 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
                 write_frogbot_qc(route_path, result.map_name, result.markers)
             else:
                 write_ktx_bot(route_path, result.map_name, result.markers)
-            waypoints = load_waypoint_file(bsp_path, route_path)
+            waypoints = load_waypoint_file(bsp_path, route_path, result.entity_file)
         summary = summarize(result.markers, result.zone_count, result.goal_count, settings.max_markers)
+        if result.entity_file is not None:
+            summary["entity_file"] = result.entity_file.relative_to(bsp_path.parent).as_posix()
+        if settings.ctf:
+            summary["ctf_markers"] = result.ctf_markers
+            summary["missing_flags"] = list(result.missing_flags)
         if settings.remove_islands:
             summary["island_markers_removed"] = result.island_markers_removed
         if settings.center_markers or settings.corridor_centering:
@@ -281,7 +295,8 @@ class WaypointRequestHandler(BaseHTTPRequestHandler):
         with tempfile.TemporaryDirectory(prefix="qw-waypoint-upload-") as temp_dir:
             route_path = Path(temp_dir) / f"upload{suffix}"
             route_path.write_bytes(encoded)
-            return load_waypoint_file(bsp_path, route_path)
+            entity_file = self._entity_file(bsp_path, self._boolean(data, "ctf", False))
+            return load_waypoint_file(bsp_path, route_path, entity_file)
 
     def _convert(self, body: bytes) -> None:
         data = self._json_request(body)

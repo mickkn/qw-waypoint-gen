@@ -28,9 +28,11 @@ _MARKER_FLAG_BITS = ((1, "u"), (8, "6"), (16, "b"), (64, "t"), (128, "e"), (32, 
 _PATH_FLAG_BITS = ((2, "w"), (256, "6"), (D_ROCKET_JUMP, "r"), (1024, "j"), (2048, "v"))
 
 
-def _entity_waypoints(bsp_path: Path) -> tuple[QuakeBsp, list[dict[str, Any]]]:
+def _entity_waypoints(
+    bsp_path: Path, entity_file: Path | None = None
+) -> tuple[QuakeBsp, list[dict[str, Any]]]:
     """Build the entity waypoint list shared by both route formats."""
-    bsp = QuakeBsp.load(bsp_path)
+    bsp = QuakeBsp.load(bsp_path, entity_file)
     sim = MovementSimulator(
         CompositeTracer.for_player(bsp, static_solid_models(bsp)),
         HullTracer.for_world_hull(bsp, HULL_POINT),
@@ -46,9 +48,9 @@ def _entity_waypoints(bsp_path: Path) -> tuple[QuakeBsp, list[dict[str, Any]]]:
     return bsp, markers
 
 
-def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
+def load_bot_file(bsp_path: Path, bot_path: Path, entity_file: Path | None = None) -> dict[str, Any]:
     """Resolve KTX entity marker numbering and read custom markers and paths."""
-    _, markers = _entity_waypoints(bsp_path)
+    _, markers = _entity_waypoints(bsp_path, entity_file)
 
     commands: list[tuple[int, list[str]]] = []
     ignored: set[str] = set()
@@ -166,9 +168,9 @@ def load_bot_file(bsp_path: Path, bot_path: Path) -> dict[str, Any]:
     }
 
 
-def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
+def load_frogbot_qc(bsp_path: Path, qc_path: Path, entity_file: Path | None = None) -> dict[str, Any]:
     """Read Frogbot waypoint assignments and resolve their BSP entity markers."""
-    _, markers = _entity_waypoints(bsp_path)
+    _, markers = _entity_waypoints(bsp_path, entity_file)
     try:
         source = qc_path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError) as exc:
@@ -351,8 +353,8 @@ def load_frogbot_qc(bsp_path: Path, qc_path: Path) -> dict[str, Any]:
     }
 
 
-def load_waypoint_file(bsp_path: Path, route_path: Path) -> dict[str, Any]:
+def load_waypoint_file(bsp_path: Path, route_path: Path, entity_file: Path | None = None) -> dict[str, Any]:
     """Load a KTX .bot or Frogbot waypoint .qc file."""
     if route_path.suffix.lower() == ".qc":
-        return load_frogbot_qc(bsp_path, route_path)
-    return load_bot_file(bsp_path, route_path)
+        return load_frogbot_qc(bsp_path, route_path, entity_file)
+    return load_bot_file(bsp_path, route_path, entity_file)

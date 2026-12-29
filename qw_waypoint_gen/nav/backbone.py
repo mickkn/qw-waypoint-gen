@@ -62,7 +62,7 @@ def simplify_backbone(
     active = {marker.index: marker for marker in markers}
     candidates = [
         marker for marker in markers
-        if marker.is_custom and not marker.airborne and not marker.on_jump_pad
+        if marker.is_custom and not marker.keep and not marker.airborne and not marker.on_jump_pad
         and not marker.in_liquid and marker.nav_pos is not None and marker.index not in protected_nodes
     ]
     candidates.sort(key=lambda marker: (

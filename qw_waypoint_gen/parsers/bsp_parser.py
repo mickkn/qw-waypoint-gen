@@ -161,13 +161,15 @@ class QuakeBsp:
         self._models: list[BspModel] | None = None
         self._hull0: list[ClipNode] | None = None
         self._collision_validated = False
+        self._entity_override: str | None = None
 
     @classmethod
-    def load(cls, path: str | Path) -> "QuakeBsp":
+    def load(cls, path: str | Path, entity_file: Path | None = None) -> "QuakeBsp":
         """Load and validate a BSP29 file.
 
         Args:
             path: Path to the .bsp file.
+            entity_file: Optional .ent file replacing the BSP entity lump.
 
         Returns:
             QuakeBsp: Parsed BSP wrapper.
@@ -195,7 +197,10 @@ class QuakeBsp:
             if offset < 0 or length < 0 or offset + length > len(data):
                 raise BspParseError(f"Invalid BSP lump offset={offset} length={length}")
             lumps.append(Lump(offset, length))
-        return cls(path, data, lumps)
+        bsp = cls(path, data, lumps)
+        if entity_file is not None:
+            bsp._entity_override = entity_file.read_bytes().split(b"\x00", 1)[0].decode("latin-1")
+        return bsp
 
     def lump_bytes(self, lump_id: int) -> bytes:
         """Return the raw bytes of one lump.
@@ -210,7 +215,9 @@ class QuakeBsp:
         return self.data[lump.offset : lump.offset + lump.length]
 
     def entity_text(self) -> str:
-        """Return the entity lump as text (up to the first NUL)."""
+        """Return the .ent override, else the entity lump as text (up to the first NUL)."""
+        if self._entity_override is not None:
+            return self._entity_override
         return self.lump_bytes(LUMP_ENTITIES).split(b"\x00", 1)[0].decode("latin-1", errors="replace")
 
     def planes(self) -> list[Plane]:

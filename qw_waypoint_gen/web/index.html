@@ -24,7 +24,12 @@ h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: .01em; }
 .tool-card h2 { margin: 0 0 8px; color: #d6ba90; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .fields > label { min-width: 0; }
-.map-field { flex: 2 1 190px; }
+.map-field { position: relative; display: grid; gap: 4px; min-width: 0; flex: 2 1 190px; }
+#map-filter { width: 100%; padding-right: 24px; cursor: pointer; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23c8b8a6' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; }
+#map-list { position: absolute; top: 100%; left: 0; right: 0; z-index: 10; max-height: 300px; overflow-y: auto; margin: 2px 0 0; padding: 0; list-style: none; background: #171410; border: 1px solid #5b4b3b; border-radius: 4px; }
+#map-list[hidden] { display: none; }
+#map-list li { padding: 4px 8px; cursor: pointer; overflow-wrap: anywhere; }
+#map-list li:hover, #map-list li[aria-selected="true"] { background: #604b36; }
 .format-field { flex: 1 1 130px; }
 .number-field { flex: 0 1 100px; }
 .file-field { flex: 1 1 190px; }
@@ -70,9 +75,12 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
  <section class="tool-card" aria-labelledby="generation-heading">
   <h2 id="generation-heading">Generate waypoints</h2>
   <div class="fields">
-  <label class="map-field">Map
-    <select id="map"><option value="">Loading maps…</option></select>
-  </label>
+  <div class="map-field">
+    <label for="map-filter">Map</label>
+    <input id="map-filter" type="text" role="combobox" aria-autocomplete="list" aria-controls="map-list" aria-expanded="false" autocomplete="off" spellcheck="false" placeholder="Choose a map…" title="Open the list and type to filter it.">
+    <ul id="map-list" role="listbox" hidden></ul>
+    <select id="map" hidden><option value="">Loading maps…</option></select>
+  </div>
   <label class="format-field">Output format
     <select id="format"><option value="ktx">KTX (.bot)</option><option value="frogbot">Frogbot (.qc)</option></select>
   </label>
@@ -84,6 +92,7 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
   </label>
   </div>
   <div class="options" aria-label="Generation options">
+  <label class="check" title="Mark flags and team spawns, and prefer ctf/&lt;map&gt;.ent over &lt;map&gt;.ent. Also applies when opening or converting routes."><input id="ctf" type="checkbox"> CTF support</label>
   <label class="check" title="Simulate rocket jumps and add useful jumps and shortcuts."><input id="rocket-jumps" type="checkbox" checked> Rocket jumps</label>
   <label class="check" title="Move custom markers toward the center of constrained walkable space; overridden by corridor centering."><input id="center-markers" type="checkbox" checked> Center markers</label>
   <label class="check" title="Remove redundant walking links; overridden by route backbone."><input id="sparse-paths" type="checkbox" checked> Fewer redundant links (experimental)</label>
@@ -194,6 +203,68 @@ async function generationResponse(response, mapId) {
   }
   if (pending.trim() || !completed) throw new Error("Generation ended before the result was received.");
 }
+const mapFilter = document.getElementById("map-filter");
+const mapList = document.getElementById("map-list");
+let allMaps = [], shownMaps = [], activeIndex = -1;
+function matchMaps(maps, query) {
+  const text = query.trim().toLowerCase();
+  return maps.filter(map => map.label.toLowerCase().includes(text));
+}
+function highlightMap(index) {
+  activeIndex = index;
+  [...mapList.children].forEach((item, i) => item.setAttribute("aria-selected", String(i === index)));
+  if (index >= 0) mapList.children[index].scrollIntoView({block: "nearest"});
+}
+function showMaps(query) {
+  shownMaps = matchMaps(allMaps, query);
+  mapList.replaceChildren(...shownMaps.map(map => {
+    const item = document.createElement("li");
+    item.setAttribute("role", "option");
+    item.textContent = map.label;
+    item.addEventListener("click", () => chooseMap(map));
+    return item;
+  }));
+  if (!shownMaps.length) mapList.textContent = "No matching maps";
+  mapList.hidden = false;
+  mapFilter.setAttribute("aria-expanded", "true");
+  highlightMap(query.trim() && shownMaps.length ? 0 : -1);
+}
+function closeMaps() {
+  mapList.hidden = true;
+  mapFilter.setAttribute("aria-expanded", "false");
+  const selected = allMaps.find(map => map.id === mapSelect.value);
+  mapFilter.value = selected ? selected.label : "";
+}
+function chooseMap(map) {
+  mapSelect.value = map.id;
+  closeMaps();
+}
+function openMaps() {
+  mapFilter.select();
+  showMaps("");
+}
+mapFilter.addEventListener("focus", openMaps);
+let wasOpen = false;
+mapFilter.addEventListener("mousedown", () => { wasOpen = !mapList.hidden; });
+mapFilter.addEventListener("click", () => {
+  if (wasOpen) closeMaps();
+  else if (mapList.hidden) openMaps();
+});
+mapFilter.addEventListener("input", () => showMaps(mapFilter.value));
+mapFilter.addEventListener("blur", closeMaps);
+// Keep focus in the input while clicking or scrolling the list.
+mapList.addEventListener("mousedown", event => event.preventDefault());
+mapFilter.addEventListener("keydown", event => {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    if (mapList.hidden) return openMaps();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    if (shownMaps.length) highlightMap(Math.max(0, Math.min(shownMaps.length - 1, activeIndex + step)));
+  } else if (event.key === "Enter" && !mapList.hidden && shownMaps[activeIndex]) {
+    event.preventDefault();
+    chooseMap(shownMaps[activeIndex]);
+  } else if (event.key === "Escape") closeMaps();
+});
 async function loadMaps() {
   try {
     const response = await fetch("/api/maps");
@@ -201,6 +272,7 @@ async function loadMaps() {
     const {maps} = await response.json();
     mapSelect.replaceChildren(new Option(maps.length ? "Choose a map…" : "No BSP maps found", ""));
     for (const map of maps) mapSelect.add(new Option(map.label, map.id));
+    allMaps = maps;
     if (!maps.length) setStatus("No .bsp files found in the mounted maps directory.", true);
     else setStatus(`${maps.length} BSP map${maps.length === 1 ? "" : "s"} available.`);
   } catch (error) {
@@ -222,6 +294,7 @@ document.getElementById("generate").addEventListener("click", async event => {
       body: JSON.stringify({
         map: mapId,
         format: document.getElementById("format").value,
+        ctf: document.getElementById("ctf").checked,
         rocket_jumps: document.getElementById("rocket-jumps").checked,
         center_markers: document.getElementById("center-markers").checked,
         sparse_paths: document.getElementById("sparse-paths").checked,
@@ -254,7 +327,8 @@ routeInput.addEventListener("change", async () => {
     const response = await fetch("/api/visualize", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({map: mapId, filename: file.name, contents: await file.text()}),
+      body: JSON.stringify({map: mapId, filename: file.name, contents: await file.text(),
+        ctf: document.getElementById("ctf").checked}),
     });
     await responsePage(response, mapId);
   } catch (error) {
@@ -271,7 +345,8 @@ document.getElementById("convert").addEventListener("click", async event => {
   button.disabled = true;
   setStatus(`Converting ${file.name}…`);
   try {
-    const request = {map: mapSelect.value, filename: file.name, contents: await file.text()};
+    const request = {map: mapSelect.value, filename: file.name, contents: await file.text(),
+      ctf: document.getElementById("ctf").checked};
     if (document.getElementById("convert-target").value)
       request.target = document.getElementById("convert-target").value;
     async function convert() {

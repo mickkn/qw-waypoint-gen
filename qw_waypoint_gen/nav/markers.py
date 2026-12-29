@@ -170,6 +170,7 @@ class Marker:
         on_jump_pad: True for the markers on and above a jump pad.
         heatmap_adjusted: Whether this custom marker was moved using demo data.
         centered: Whether this custom marker was moved towards local walkable-space center.
+        keep: Custom marker that graph cleanup must not remove (CTF positions).
     """
 
     index: int
@@ -190,6 +191,7 @@ class Marker:
     on_jump_pad: bool = False
     heatmap_adjusted: bool = False
     centered: bool = False
+    keep: bool = False
 
 
 def is_deathmatch_entity(entity: Entity) -> bool:
