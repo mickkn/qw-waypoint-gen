@@ -288,6 +288,7 @@ def map_surfaces(bsp_path: Path) -> list[dict[str, Any]]:
             "vertices": [[v.x, v.y, v.z] for v in surface.vertices],
             "normal": [surface.normal.x, surface.normal.y, surface.normal.z],
             "floor": surface.normal.z >= 0.7 and not surface.texture.lower().startswith(("*lava", "*slime")),
+            "solid": not surface.texture.startswith("*"),
         }
         for surface in surfaces
         if not surface.texture.lower().startswith("sky")

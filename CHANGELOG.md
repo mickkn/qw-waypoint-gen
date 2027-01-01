@@ -6,8 +6,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a marker in the web editor did nothing because the viewer frame
+  blocked the confirmation dialog.
+
 ### Changed
 
+- Opening or converting a route in the web editor selects the map with the same
+  name.
+- The **Delete** key removes the selected custom marker, and clicking away from
+  markers clears the selection.
 - Collapsing view controls now hides the entire viewer header section; the
   workshop header shows the map currently open.
 - Refined the web workshop and viewer controls with compact grouped menus,
@@ -17,6 +26,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- **Entity icons**: health, ammo, armors, weapons and powerups have an icon inside
+  their marker, with a checkbox to turn icons off.
+- **Marker dragging**: move custom markers with the mouse in the 3D view; Alt
+  moves in Z, dragging stops at map collisions (stepping over stairs) and Ctrl
+  moves freely.
 - **Map filtering**: type in the web editor's map dropdown to filter it.
 - **Entity override files**: `<map>.ent` beside the BSP replaces its entities.
 - **CTF support**: `--ctf` and a web editor checkbox mark flags and team spawns,

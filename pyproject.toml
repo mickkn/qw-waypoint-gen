@@ -15,7 +15,7 @@ dev = ["pytest>=8.0", "ruff>=0.5", "mypy>=1.10"]
 qw-wpgen = "qw_waypoint_gen.cli:app"
 
 [tool.setuptools.package-data]
-"qw_waypoint_gen.heatmap" = ["vendor/*.js", "vendor/*.txt"]
+"qw_waypoint_gen.heatmap" = ["vendor/*.js", "vendor/*.txt", "icons/*.png"]
 "qw_waypoint_gen.web" = ["index.html"]
 
 [tool.setuptools.packages.find]

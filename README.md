@@ -208,8 +208,9 @@ qw-wpgen visualize-bot maps\q1q3monsoon.bsp bots\maps\q1q3monsoon.bot
 
 Open `q1q3monsoon.waypoints.html` locally. Drag to orbit, right-drag to pan,
 scroll to zoom, and click a marker for its number, class, zone, goal, flags,
-and outgoing paths. Cyan markers are custom; yellow markers come from map
-entities. Arrows show path direction, and orange paths have flags. Toggle
+and outgoing paths. Cyan markers are custom and other markers are yellow. Markers from
+map entities have an icon inside the dot for health, ammo, armors, weapons (except
+the basic shotgun) and powerups. Untick **Entity icons** to show plain dots. Arrows show path direction, and orange paths have flags. Toggle
 paths or show only those leaving the selected marker; Min Z and Max Z filter
 both views. `--out` chooses another HTML path.
 For a Frogbot file, the editor exports a separate `map_<map>.qc` file, preserving
@@ -238,6 +239,14 @@ floor**, move or delete a custom marker, edit its zone, goal or marker flags,
 or add/remove a directed path to another marker number. Coordinate edits move a
 selected custom marker when the field is committed. Choose **New marker
 coordinates** before entering a new position without moving the selection.
+
+In the 3D view you can also drag a custom marker with the left mouse button to
+move it in X/Y. Hold **Alt** while dragging to move it up or down (Z) instead.
+The marker stops where a standing player's box would hit map geometry (liquids
+and doors are ignored); hold **Ctrl** to move it freely. Dragging in X/Y climbs
+and descends steps of up to 18 units, like a walking player. The two keys can be
+combined, and one **Undo** reverses a whole drag.
+
 To select a path
 destination visually, select the source marker, then **Shift-click** the
 destination in either view, or enter its number manually; choose **Add/update
@@ -245,7 +254,8 @@ path** or **Remove path**. Shift-click loads existing path flags, or clears
 them for a new connection. Check the flags yourself when entering a number
 manually. Use **Undo** to reverse edits. Entity markers cannot be moved or deleted because KTX assigns
 their indices from the map. Deleting a custom marker also removes incoming
-paths and renumbers later custom markers and references.
+paths and renumbers later custom markers and references. The keyboard **Delete**
+key does the same as **Delete selected**.
 
 **Check route** checks marker, path and zone limits and warns about paths
 to markers with no exits. **Export route** downloads `<map>.bot` for KTX or
@@ -325,14 +335,17 @@ options are enabled, route backbone takes precedence. CLI defaults are unchanged
 During generation, the progress bar shows the current step, not overall progress.
 Path classification and reliability testing show completed markers or links;
 steps without a known total show an indeterminate bar.
-Select the matching map before generating or uploading a route; `.qc` routes
+When you open or convert a route, the map with the same name is selected
+automatically (`dm4.bot` or `map_dm4.qc` uses `dm4.bsp`). If there is none, the
+map you selected is used and you are told to check it; with no selection you are
+asked to choose one. Select a map before generating. `.qc` routes
 need their corresponding BSP to resolve entity marker numbering. The web
 service has no authentication, so expose it only on a trusted network.
 Collapse **Map and waypoint tools** and **View controls** to give the editor
 and map more room; reopen either section to change its settings. The workshop
 header shows the map currently open in the viewer.
 The editor's marker and path sections include expandable guidance for each task.
-To convert a saved route, select its matching map, choose the file under
+To convert a saved route, choose the file under
 **Convert a route**, and select **Convert and download**. If settings cannot be
 represented, the browser lists them and asks for confirmation before producing
 a lossy conversion. This converts the uploaded file, not unsaved editor changes;

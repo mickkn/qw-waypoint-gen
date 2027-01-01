@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 from importlib.resources import files
@@ -12,7 +13,14 @@ def render_heatmap(
     report: dict[str, Any], surfaces: list[dict[str, Any]], *, embedded: bool = False
 ) -> str:
     """Render portable 2D and 3D views with a selectable height range."""
-    data = json.dumps({"report": report, "surfaces": surfaces}, separators=(",", ":"), allow_nan=False)
+    icons = {
+        icon.name.removesuffix(".png"): "data:image/png;base64," + base64.b64encode(icon.read_bytes()).decode("ascii")
+        for icon in files("qw_waypoint_gen.heatmap").joinpath("icons").iterdir()
+        if icon.name.endswith(".png")
+    } if report.get("waypoints") else {}
+    data = json.dumps(
+        {"report": report, "surfaces": surfaces, "icons": icons}, separators=(",", ":"), allow_nan=False
+    )
     data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     assets = files("qw_waypoint_gen.heatmap").joinpath("vendor")
     library = assets.joinpath("three.min.js").read_text(encoding="utf-8")
@@ -158,6 +166,7 @@ summary { cursor: pointer; color: #eee2d0; font-weight: 600; }
 <label class="demo-only">To (s) <input id="route-to" type="number" min="0" step="0.1"></label>
 <label class="demo-only" title="Show or hide inferred jump paths and their start and landing points."><input id="show-jumps" type="checkbox" checked> Inferred jumps: orange path, green start, red landing</label>
 <label id="waypoint-control" hidden title="Show or hide waypoint markers."><input id="show-waypoints" type="checkbox" checked> Waypoints</label>
+<label id="waypoint-icon-control" hidden title="Show entity markers as item icons instead of yellow dots."><input id="show-icons" type="checkbox" checked> Entity icons</label>
 <label id="waypoint-path-control" hidden title="Show or hide connections between waypoint markers."><input id="show-waypoint-paths" type="checkbox" checked> Waypoint paths</label>
 <label id="waypoint-selection-control" hidden title="Show only paths leaving the selected marker."><input id="selected-paths" type="checkbox"> Selected marker paths only</label>
 <label>Min Z <input id="minz" type="number" step="16"></label>
@@ -184,6 +193,8 @@ summary { cursor: pointer; color: #eee2d0; font-weight: 600; }
 <p class="editor-intro">Select a marker in either view. To add one by coordinates without moving the selection,
 first choose New marker coordinates; or place it on a visible 3D floor.
 Only custom markers can be moved or deleted; deleting one also removes incoming paths.</p>
+<p class="editor-intro">In the 3D view, drag a custom marker to move it in X/Y. Hold <strong>Alt</strong> to move it
+up or down. It stops where a standing player would collide with the map, stepping up and down stairs; hold <strong>Ctrl</strong> to move it freely.</p>
 </details>
 <div class="controls">
 <button id="editor-new" type="button" title="Deselect the current marker before entering coordinates for a new one.">New marker coordinates</button>
@@ -263,19 +274,27 @@ const waypointByIndex = new Map(waypoints.map(m => [m.index, m]));
 const showWaypoints = document.getElementById("show-waypoints");
 const showWaypointPaths = document.getElementById("show-waypoint-paths");
 const selectedPaths = document.getElementById("selected-paths");
+const showIcons = document.getElementById("show-icons");
 let selectedWaypoint = null;
 let waypointChanged = () => {};
 let waypointSelected = () => {};
 let waypointDestinationSelected = () => {};
 let waypointPlacement = () => false;
 let waypointPlacementActive = false;
+let waypointMove = () => {};
 let resize3d = () => {};
-for (const id of ["waypoint-control", "waypoint-path-control", "waypoint-selection-control", "waypoint-summary"]) {
+// Entity markers with an icon for their classname are drawn with it instead of a dot.
+const waypointIcons = new Map(Object.entries(data.icons || {}).map(([classname, source]) => {
+  const image = new Image();
+  image.src = source;
+  return [classname, image];
+}));
+for (const id of ["waypoint-control", "waypoint-icon-control", "waypoint-path-control", "waypoint-selection-control", "waypoint-summary"]) {
   document.getElementById(id).hidden = !waypointData;
 }
 if (waypointData) {
   document.getElementById("waypoint-summary").textContent =
-    `${waypointData.file}: ${waypoints.length} markers. Cyan: custom; yellow: entity; red: selected. ` +
+    `${waypointData.file}: ${waypoints.length} markers. Cyan: custom; item icons or yellow: entity; red: selected. ` +
     "Arrows show path direction; orange indicates flagged paths. Click a marker for details." +
     (data.report.generation_summary && data.report.generation_summary.island_markers_removed !== undefined
       ? ` Removed ${data.report.generation_summary.island_markers_removed} custom island markers.` : "") +
@@ -289,6 +308,12 @@ if (waypointData) {
         (data.report.generation_summary.missing_flags.length
           ? ` WARNING: missing ${data.report.generation_summary.missing_flags.join(", ")}.` : "") : "") +
     (waypointData.ignored_commands.length ? ` Unsupported commands: ${waypointData.ignored_commands.join(", ")}.` : "");
+}
+// Item size variants (spawnflags 1 and 2: large ammo, rotten and mega health) have their own icons.
+function iconKey(marker) {
+  if (!showIcons.checked) return null;
+  const variant = `${marker.classname}_${(marker.spawnflags || 0) & 3}`;
+  return waypointIcons.has(variant) ? variant : marker.classname;
 }
 function waypointVisible(marker) {
   return marker.position[2] >= Number(minInput.value) && marker.position[2] <= Number(maxInput.value);
@@ -308,6 +333,12 @@ function waypointDetail(marker) {
     (marker.paths.map(p => `${p.to}${p.flags ? ` [${p.flags}]` : ""}` +
       (p.angle_hint === undefined ? "" : ` angle ${p.angle_hint}`) +
       (p.rocket_jump ? ` rocket ${p.rocket_jump.join("/")}` : "")).join(", ") || "none");
+}
+function clearWaypointSelection() {
+  if (selectedWaypoint === null) return;
+  selectedWaypoint = null;
+  detail.textContent = "No marker selected.";
+  waypointSelected();
 }
 function chooseWaypoint(marker, shiftKey) {
   if (shiftKey) {
@@ -539,8 +570,12 @@ function draw() {
           ctx.stroke();
         }
         for (const marker of waypoints.filter(waypointVisible)) {
-          ctx.fillStyle = marker.index === selectedWaypoint ? "#ff6060" : marker.custom ? "#50e4ed" : "#ffdc38";
-          ctx.beginPath(); ctx.arc(px(marker.position[0]), py(marker.position[1]), 4, 0, 2*Math.PI); ctx.fill();
+          const selected = marker.index === selectedWaypoint;
+          const icon = waypointIcons.get(iconKey(marker));
+          const x = px(marker.position[0]), y = py(marker.position[1]);
+          ctx.fillStyle = selected ? "#ff6060" : marker.custom ? "#50e4ed" : "#ffdc38";
+          ctx.beginPath(); ctx.arc(x, y, icon ? 10 : 4, 0, 2*Math.PI); ctx.fill();
+          if (icon && icon.complete) ctx.drawImage(icon, x-7, y-7, 14, 14);
         }
       }
     }
@@ -579,9 +614,12 @@ canvas.addEventListener("click", e => {
   if (visible.length) {
     chooseWaypoint(visible[0].marker, e.shiftKey);
     draw();
+  } else if (!e.shiftKey) {
+    clearWaypointSelection();
+    draw();
   }
 });
-for (const control of [showWaypoints, showWaypointPaths, selectedPaths]) {
+for (const control of [showWaypoints, showIcons, showWaypointPaths, selectedPaths]) {
   control.addEventListener("change", () => { if (!canvas.hidden) draw(); });
 }
 minInput.addEventListener("input", () => { updateRouteSummary(); if (!canvas.hidden) draw(); });

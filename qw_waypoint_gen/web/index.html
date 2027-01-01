@@ -130,7 +130,7 @@ iframe { border: 0; display: block; width: 100%; height: 100%; min-height: 520px
   <div id="status" role="status">Choose a map, then generate waypoints or upload a .bot/.qc route to edit.</div>
 </section>
 </details>
-<main><iframe id="workspace" title="Waypoint map viewer and editor" sandbox="allow-scripts allow-downloads"></iframe></main>
+<main><iframe id="workspace" title="Waypoint map viewer and editor" sandbox="allow-scripts allow-downloads allow-modals"></iframe></main>
 <script>
 "use strict";
 const mapSelect = document.getElementById("map");
@@ -313,17 +313,36 @@ document.getElementById("generate").addEventListener("click", async event => {
     button.disabled = false;
   }
 });
+// A route named dm4.bot or map_dm4.qc belongs to dm4.bsp; " (1)" is a browser download suffix.
+function routeMap(filename) {
+  const stem = filename.toLowerCase().replace(/\.(bot|qc)$/, "").replace(/ \(\d+\)$/, "");
+  const names = [stem];
+  if (/\.qc$/i.test(filename)) names.push(stem.replace(/^map_/, ""));
+  const selected = mapSelect.value;
+  for (const name of names) {
+    const found = allMaps.filter(map => map.name.toLowerCase() === name);
+    if (!found.length) continue;
+    const root = found.filter(map => !map.id.includes("/"));
+    const map = found.find(map => map.id === selected) ||
+      (found.length === 1 ? found[0] : root.length === 1 ? root[0] : null);
+    if (!map) throw new Error(`Several maps match ${filename}: ${found.map(m => m.id).join(", ")}. ` +
+      "Choose one and add the file again.");
+    mapSelect.value = map.id;
+    mapFilter.value = map.label;
+    return {id: map.id, note: ""};
+  }
+  const missing = `No map named ${names[names.length - 1]}.bsp was found`;
+  if (!selected) throw new Error(`${missing}. Choose the matching map and add the file again.`);
+  return {id: selected, note: `${missing}; used the selected map ${selected}. Check that it is correct.`};
+}
 routeInput.addEventListener("change", async () => {
   const file = routeInput.files[0];
   if (!file) return;
-  if (!mapSelect.value) {
-    setStatus("Choose the BSP map that matches the uploaded route.", true);
-    routeInput.value = "";
-    return;
-  }
-  const mapId = mapSelect.value;
-  setStatus(`Loading ${file.name}…`);
+  let mapId = "";
   try {
+    const route = routeMap(file.name);
+    mapId = route.id;
+    setStatus(`Loading ${file.name}…`);
     const response = await fetch("/api/visualize", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -331,21 +350,24 @@ routeInput.addEventListener("change", async () => {
         ctf: document.getElementById("ctf").checked}),
     });
     await responsePage(response, mapId);
+    if (route.note) setStatus(route.note);
   } catch (error) {
-    setStatus(error.message, true);
+    setStatus(mapId ? `Could not open ${file.name} with ${mapId}: ${error.message}` : error.message, true);
   } finally {
     routeInput.value = "";
   }
 });
 document.getElementById("convert").addEventListener("click", async event => {
   const file = document.getElementById("convert-route").files[0];
-  if (!mapSelect.value) return setStatus("Choose the BSP map that matches the route.", true);
   if (!file) return setStatus("Choose a .bot or .qc file to convert.", true);
   const button = event.currentTarget;
   button.disabled = true;
-  setStatus(`Converting ${file.name}…`);
+  let mapId = "";
   try {
-    const request = {map: mapSelect.value, filename: file.name, contents: await file.text(),
+    const route = routeMap(file.name);
+    mapId = route.id;
+    setStatus(`Converting ${file.name}…`);
+    const request = {map: mapId, filename: file.name, contents: await file.text(),
       ctf: document.getElementById("ctf").checked};
     if (document.getElementById("convert-target").value)
       request.target = document.getElementById("convert-target").value;
@@ -373,10 +395,10 @@ document.getElementById("convert").addEventListener("click", async event => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatus(result.warnings.length ? `Converted with warnings: ${result.warnings.join("; ")}` :
-      `Converted ${file.name} to ${result.filename}.`);
+    setStatus([result.warnings.length ? `Converted with warnings: ${result.warnings.join("; ")}` :
+      `Converted ${file.name} to ${result.filename}.`, route.note].filter(Boolean).join(" "));
   } catch (error) {
-    setStatus(error.message, true);
+    setStatus(mapId ? `Could not convert ${file.name} with ${mapId}: ${error.message}` : error.message, true);
   } finally {
     button.disabled = false;
   }

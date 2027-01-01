@@ -180,6 +180,34 @@ test("active map follows the completed generation, not a later selection", async
   assert.equal(page.element("active-map").textContent, "DM6 - waypoints");
 });
 
+test("added routes select the same-named map and report when there is none", async () => {
+  const page = openPage({
+    ok: true, headers: {get: () => "text/html"},
+    blob: async () => new Blob(["<html></html>"]),
+  });
+  page.context.fetch = async url => url === "/api/visualize" ? {
+    ok: true, headers: {get: () => "text/html"}, blob: async () => new Blob(["<html></html>"]),
+  } : null;
+  await new Promise(resolve => setImmediate(resolve));
+  vm.runInContext(`allMaps = ["dm4", "dm6"].map(name => ({name, id: name + ".bsp", label: name + ".bsp"}))`,
+    page.context);
+  const route = page.element("route");
+  async function add(name) {
+    page.element("workspace").src = undefined;
+    route.files = [{name, text: async () => "route"}];
+    await route.change();
+    return page.element("status").textContent;
+  }
+  page.element("map").value = "dm6.bsp";
+  await add("map_DM4 (1).qc");
+  assert.equal(page.element("map").value, "dm4.bsp");
+  assert.equal(page.element("active-map").textContent, "dm4 - waypoints");
+  assert.match(await add("e1m1.bot"), /No map named e1m1\.bsp.*used the selected map dm4\.bsp/);
+  page.element("map").value = "";
+  assert.match(await add("e1m1.bot"), /No map named e1m1\.bsp.*Choose the matching map/);
+  assert.equal(page.element("workspace").src, undefined);
+});
+
 test("upload updates the active map only after loading succeeds", async () => {
   const page = openPage({
     ok: true, headers: {get: () => "text/html"},

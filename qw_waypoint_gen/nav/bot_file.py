@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from qw_waypoint_gen.nav.edges import D_ROCKET_JUMP
+from qw_waypoint_gen.nav.goals import _spawnflags
 from qw_waypoint_gen.nav.markers import (
     FROGBOT_MAX_MARKERS,
     KTX_MAX_MARKERS,
@@ -44,6 +45,7 @@ def _entity_waypoints(
             "index": marker.index, "position": list(pos.as_tuple()), "classname": marker.classname,
             "custom": False, "zone": 0, "goal": 0, "flags": "", "paths": [],
             "position_estimated": marker.nav_pos is None,
+            "spawnflags": _spawnflags(marker),
         })
     return bsp, markers
 

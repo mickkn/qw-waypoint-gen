@@ -12,7 +12,7 @@ const library = fs.readFileSync(path.join(root, "vendor", "three.min.js"), "utf8
 const viewer = fs.readFileSync(path.join(root, "vendor", "heatmap-3d.js"), "utf8");
 const editor = fs.readFileSync(path.join(root, "vendor", "waypoint-editor.js"), "utf8");
 
-function openViewer(report, webgl = true) {
+function openViewer(report, webgl = true, surfaces = [], icons = {}) {
   const elements = new Map();
   const context2d = new Proxy({}, {get: () => () => {}});
   function element(id) {
@@ -25,6 +25,7 @@ function openViewer(report, webgl = true) {
         if (!this.options.some(option => option.value === this.value)) this.value = "";
       },
       add(option) { this.options.push(option); },
+      click() { this.emit("click"); },
       addEventListener(event, callback) { (this.handlers[event] ||= []).push(callback); },
       emit(event, data = {}) { for (const callback of this.handlers[event] || []) callback(data); },
       setAttribute(name, value) { this.attributes[name] = value; },
@@ -36,13 +37,15 @@ function openViewer(report, webgl = true) {
   let lastScene, lastCamera, resizeObserver, downloaded = "", downloadName = "";
   const context = vm.createContext({
     console, document: {getElementById: element, createElement: () => ({style: {}})},
-    window: {devicePixelRatio: 1, addEventListener() {}, confirm: () => true},
+    window: {devicePixelRatio: 1, confirm: () => true,
+      addEventListener(event, callback) { element("window").addEventListener(event, callback); }},
     ResizeObserver: class {
       constructor(callback) { resizeObserver = callback; }
       observe(target) { assert.equal(target, element("map-viewport")); }
     },
     Blob: class { constructor(parts) { downloaded = parts.join(""); } },
     URL: {createObjectURL: () => "blob:test", revokeObjectURL() {}}, setTimeout() {},
+    Image: class { complete = true; },
     Option: function(text, value) { this.text = text; this.value = value; }
   });
   context.document.createElement = () => ({style: {}, click() { downloadName = this.download; }});
@@ -53,7 +56,7 @@ function openViewer(report, webgl = true) {
     setClearColor() {} setPixelRatio() {} setSize() {}
     render(scene, camera) { lastScene = scene; lastCamera = camera; }
   };
-  vm.runInContext(shared.replace("__DATA__", JSON.stringify({report, surfaces: []})), context);
+  vm.runInContext(shared.replace("__DATA__", JSON.stringify({report, surfaces, icons})), context);
   vm.runInContext(editor, context);
   vm.runInContext(viewer, context);
   return {element, evaluate: code => vm.runInContext(code, context),
@@ -437,6 +440,129 @@ test("3D shift-click targets a marker without placing a floor marker", () => {
   assert.equal(view.element("editor-destination").value, 2);
   assert.equal(view.evaluate("waypoints.length"), 2);
   assert.equal(view.evaluate("waypointPlacementActive"), true);
+});
+
+test("dragging moves custom markers, with Alt for Z, stopping at walls unless Ctrl is held", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const wall = {normal: [-1, 0, 0], floor: false,
+    vertices: [[100, -999, -999], [100, 999, -999], [100, 999, 999], [100, -999, 999]]};
+  const floor = {normal: [0, 0, 1], floor: true,
+    vertices: [[-999, -999, 0], [99, -999, 0], [99, 999, 0], [-999, 999, 0]]};
+  const view = openViewer(data, true, [wall, floor]);
+  view.evaluate(`THREE.Raycaster.prototype.intersectObject = function(object) {
+    return object.name === "waypoint-markers" ? [{instanceId: 0}] : [];
+  }`);
+  const position = () => [...view.evaluate("waypoints[0].position")];
+  function drag(clientX, clientY, keys = {}) {
+    const element = view.element("view3d");
+    element.emit("pointerdown", {button: 0, clientX: 400, clientY: 300, pointerId: 1, ...keys});
+    element.emit("pointermove", {clientX, clientY, ...keys});
+    element.emit("pointerup", {clientX, clientY, ...keys});
+  }
+  drag(600, 400);
+  const free = position();
+  assert.notDeepEqual(free.slice(0, 2), [0, 0]);
+  assert.equal(free[2], 24);
+  view.element("editor-undo").emit("click");
+  assert.deepEqual(position(), [0, 0, 24]);
+  drag(400, 200, {altKey: true});
+  assert.deepEqual(position().slice(0, 2), [0, 0]);
+  assert.ok(position()[2] > 24);
+  view.element("editor-undo").emit("click");
+  drag(400, 500, {altKey: true});
+  assert.deepEqual(position(), [0, 0, 24]);
+  drag(700, 400);
+  assert.ok(position()[0] <= 84 && position()[0] >= 82, String(position()));
+  assert.equal(position()[2], 24);
+  view.element("editor-undo").emit("click");
+  drag(700, 400, {ctrlKey: true});
+  assert.ok(position()[0] > 84, String(position()));
+});
+
+test("clicking away from markers clears the selection in both views", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const view = openViewer(data);
+  view.evaluate("THREE.Raycaster.prototype.intersectObject = () => []");
+  const select = () => view.evaluate("chooseWaypoint(waypoints[0], false)");
+  const assertCleared = () => {
+    assert.equal(view.evaluate("selectedWaypoint"), null);
+    assert.equal(view.element("editor-select-index").value, "");
+  };
+  select();
+  view.element("view3d").emit("pointerdown", {button: 0, clientX: 20, clientY: 20, pointerId: 1});
+  view.element("view3d").emit("pointerup", {clientX: 20, clientY: 20});
+  assertCleared();
+  view.element("mode2d").emit("click");
+  select();
+  view.element("map").emit("click", {clientX: -100, clientY: -100});
+  assertCleared();
+});
+
+test("Delete key removes the selected marker but not while typing", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const view = openViewer(data);
+  view.evaluate("chooseWaypoint(waypoints[0], false)");
+  const press = target => view.element("window").emit("keydown", {key: "Delete", target, preventDefault() {}});
+  press({tagName: "INPUT", type: "number"});
+  assert.equal(view.evaluate("waypoints.length"), 1);
+  press({tagName: "BODY"});
+  assert.equal(view.evaluate("waypoints.length"), 0);
+});
+
+test("dragging walks up and down steps but not onto high ledges", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: [
+    {index: 1, position: [0, 0, 24], classname: "marker", custom: true, zone: 1, goal: 0,
+      flags: "", paths: []}
+  ]};
+  const slab = (x1, x2, z) => ({normal: [0, 0, 1], floor: true,
+    vertices: [[x1, -999, z], [x2, -999, z], [x2, 999, z], [x1, 999, z]]});
+  const riser = (x, z1, z2) => ({normal: [-1, 0, 0], floor: false,
+    vertices: [[x, -999, z1], [x, 999, z1], [x, 999, z2], [x, -999, z2]]});
+  for (const [height, expected] of [[16, 40], [32, 24]]) {
+    data.waypoints.markers[0].position = [0, 0, 24];
+    const view = openViewer(data, true,
+      [slab(-999, 50, 0), riser(50, 0, height), slab(50, 999, height)]);
+    view.evaluate("THREE.Raycaster.prototype.intersectObject = () => [{instanceId: 0}]");
+    const element = view.element("view3d");
+    element.emit("pointerdown", {button: 0, clientX: 400, clientY: 300, pointerId: 1});
+    element.emit("pointermove", {clientX: 700, clientY: 400});
+    assert.equal(view.evaluate("waypoints[0].position[2]"), expected);
+    assert.equal(view.evaluate("waypoints[0].position[0]") > 50, height === 16);
+    element.emit("pointermove", {clientX: 400, clientY: 300});
+    assert.deepEqual([...view.evaluate("waypoints[0].position")], [0, 0, 24]);
+  }
+});
+
+test("entity markers with an icon are drawn as sprites and stay clickable", () => {
+  const data = report();
+  data.waypoints = {file: "test.bot", ignored_commands: [], markers: ["item_armor1", "info_player_deathmatch"].map(
+    (classname, i) => ({index: i + 1, position: [i * 100, 0, 24], classname, custom: false, zone: 1,
+      goal: 0, flags: "", paths: []}))};
+  const view = openViewer(data, true, [], {item_armor1: "data:image/png;base64,"});
+  view.evaluate(`THREE.Raycaster.prototype.intersectObject = () => [{instanceId: 0}]`);
+  assert.equal(view.waypointPoints().count, 2);
+  view.element("view3d").emit("pointerdown", {button: 0, clientX: 20, clientY: 20, pointerId: 1});
+  view.element("view3d").emit("pointerup", {clientX: 20, clientY: 20});
+  assert.equal(view.evaluate("selectedWaypoint"), 1);
+  view.element("show-icons").checked = false;
+  view.element("show-icons").emit("change");
+  view.element("show-icons").checked = true;
+  view.evaluate(`waypointIcons.set("item_health_2", {})`);
+  assert.equal(view.evaluate(`iconKey({classname: "item_health", spawnflags: 2})`), "item_health_2");
+  assert.equal(view.evaluate(`iconKey({classname: "item_armor1", spawnflags: 2})`), "item_armor1");
 });
 
 test("deletion and undo clear stale destination values", () => {

@@ -96,7 +96,8 @@
   arrows.renderOrder = 3;
   arrows.name = "route-direction-arrows";
   scene.add(arrows);
-  const waypointGeometry = new THREE.SphereGeometry(Math.max(size*0.12, 4), 10, 7);
+  const markerRadius = Math.max(size*0.12, 4);
+  const waypointGeometry = new THREE.SphereGeometry(markerRadius, 10, 7);
   const waypointPoints = new THREE.InstancedMesh(waypointGeometry, new THREE.MeshBasicMaterial({
     depthTest: false
   }), Math.max(300, waypoints.length));
@@ -104,6 +105,19 @@
   waypointPoints.frustumCulled = false;
   waypointPoints.renderOrder = 4;
   scene.add(waypointPoints);
+  const iconSprites = new THREE.Group();
+  iconSprites.name = "waypoint-icons";
+  scene.add(iconSprites);
+  const iconMaterials = new Map();
+  for (const [classname, image] of waypointIcons) {
+    const texture = new THREE.Texture(image);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const loaded = () => { texture.needsUpdate = true; render(); if (!canvas.hidden) draw(); };
+    if (image.complete) loaded(); else image.onload = loaded;
+    iconMaterials.set(classname, new THREE.SpriteMaterial({map: texture, depthTest: false}));
+  }
+  // Markers with an icon are enlarged so the picture stays readable.
+  const iconMarkerScale = 2;
   const waypointLineGeometry = new THREE.BufferGeometry();
   const waypointLines = new THREE.LineSegments(waypointLineGeometry, new THREE.LineBasicMaterial({
     vertexColors: true, depthTest: false
@@ -112,14 +126,28 @@
   waypointLines.renderOrder = 3;
   scene.add(waypointLines);
   let visibleWaypoints = [];
+  function pickMarker(ray) {
+    if (!showWaypoints.checked) return null;
+    const dot = ray.intersectObject(waypointPoints)[0];
+    return dot && dot.instanceId !== undefined ? visibleWaypoints[dot.instanceId] : null;
+  }
   function updateWaypoints() {
     visibleWaypoints = showWaypoints.checked ? waypoints.filter(waypointVisible) : [];
+    iconSprites.clear();
     const matrix = new THREE.Matrix4(), color = new THREE.Color();
     visibleWaypoints.forEach((marker, index) => {
-      matrix.makeTranslation(...marker.position);
+      const material = iconMaterials.get(iconKey(marker));
+      const scale = material ? iconMarkerScale : 1;
+      matrix.makeScale(scale, scale, scale).setPosition(...marker.position);
       waypointPoints.setMatrixAt(index, matrix);
       color.set(marker.index === selectedWaypoint ? 0xff6060 : marker.custom ? 0x50e4ed : 0xffdc38);
       waypointPoints.setColorAt(index, color);
+      if (!material) return;
+      const sprite = new THREE.Sprite(material);
+      sprite.position.set(...marker.position);
+      sprite.scale.setScalar(markerRadius*scale*1.5);
+      sprite.renderOrder = 5;
+      iconSprites.add(sprite);
     });
     waypointPoints.count = visibleWaypoints.length;
     waypointPoints.instanceMatrix.needsUpdate = true;
@@ -265,21 +293,159 @@
   maxInput.addEventListener("input", updateRoutes);
   minInput.addEventListener("input", updateHeat);
   maxInput.addEventListener("input", updateHeat);
-  for (const control of [showWaypoints, showWaypointPaths, selectedPaths]) {
+  for (const control of [showWaypoints, showIcons, showWaypointPaths, selectedPaths]) {
     control.addEventListener("change", updateWaypoints);
   }
   minInput.addEventListener("input", updateWaypoints);
   maxInput.addEventListener("input", updateWaypoints);
   window.addEventListener("resize", resize);
   view.addEventListener("contextmenu", e => e.preventDefault());
+  function pointerRay(e) {
+    const rect = view.getBoundingClientRect();
+    const mouse = new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(mouse, camera);
+    return ray;
+  }
+  // Standing player hull around the origin, shrunk slightly so that touching is not a collision.
+  const hullCenter = [0, 0, 4], hullHalf = [15.97, 15.97, 27.97];
+  const solidTriangles = [];
+  for (const surface of surfaces) {
+    if (surface.solid === false) continue;
+    for (let i = 1; i < surface.vertices.length-1; i++) {
+      const points = [surface.vertices[0], surface.vertices[i], surface.vertices[i+1]];
+      const edges = points.map((p, j) => new THREE.Vector3(...points[(j+1)%3]).sub(new THREE.Vector3(...p)));
+      const axes = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+      const normal = new THREE.Vector3().crossVectors(edges[0], edges[1]);
+      for (const edge of edges) for (let a = 0; a < 3; a++) axes.push(new THREE.Vector3().crossVectors(axes[a], edge));
+      axes.push(normal);
+      solidTriangles.push(axes.filter(axis => axis.lengthSq() > 1e-8).map(axis => {
+        axis.normalize();
+        const projected = points.map(p => axis.x*p[0] + axis.y*p[1] + axis.z*p[2]);
+        return [axis.x, axis.y, axis.z, Math.min(...projected), Math.max(...projected)];
+      }));
+    }
+  }
+  // Fraction of the move the hull can travel (swept separating-axis test).
+  function sweep(start, delta) {
+    let fraction = 1;
+    for (const axes of solidTriangles) {
+      let enter = -Infinity, exit = Infinity;
+      for (const [x, y, z, min, max] of axes) {
+        const c = x*(start[0]+hullCenter[0]) + y*(start[1]+hullCenter[1]) + z*(start[2]+hullCenter[2]);
+        const r = Math.abs(x)*hullHalf[0] + Math.abs(y)*hullHalf[1] + Math.abs(z)*hullHalf[2];
+        const velocity = x*delta[0] + y*delta[1] + z*delta[2];
+        if (Math.abs(velocity) < 1e-9) {
+          if (c+r <= min || c-r >= max) { exit = -Infinity; break; }
+          continue;
+        }
+        const a = (min-c-r)/velocity, b = (max-c+r)/velocity;
+        enter = Math.max(enter, Math.min(a, b));
+        exit = Math.min(exit, Math.max(a, b));
+        if (enter >= exit || enter >= fraction) break;
+      }
+      // Geometry already overlapping at the start is ignored so the marker can be dragged out.
+      if (enter >= 0 && enter < exit && enter < fraction) fraction = enter;
+    }
+    return fraction;
+  }
+  function stopAtCollision(start, target) {
+    const delta = target.map((v, i) => v-start[i]);
+    const length = Math.hypot(...delta);
+    for (let t = sweep(start, delta); t > 0; t -= 1/length) {
+      // Whole units, rounded toward the start; rounding must not push the hull into a slope.
+      const step = delta.map(v => Math.trunc(v*t + Math.sign(v)*1e-6));
+      if (sweep(start, step) === 1) return start.map((v, i) => v+step[i]);
+    }
+    return start;
+  }
+  // Move horizontally like a walking player, climbing and descending steps.
+  function walk(start, target) {
+    const stepHeight = 18, dx = target[0]-start[0], dy = target[1]-start[1];
+    const count = Math.ceil(Math.hypot(dx, dy)/8);
+    const offset = (p, z) => [p[0], p[1], p[2]+z];
+    let position = start;
+    for (let i = 1; i <= count; i++) {
+      const goal = [start[0]+Math.round(dx*i/count), start[1]+Math.round(dy*i/count)];
+      const reaches = p => p[0] === goal[0] && p[1] === goal[1];
+      const distanceLeft = p => Math.hypot(goal[0]-p[0], goal[1]-p[1]);
+      const grounded = sweep(position, [0, 0, -2]) < 1;
+      let next = stopAtCollision(position, [...goal, position[2]]);
+      if (grounded && !reaches(next)) {
+        const raised = stopAtCollision(position, offset(position, stepHeight));
+        const ahead = stopAtCollision(raised, [...goal, raised[2]]);
+        if (distanceLeft(ahead) < distanceLeft(next)) {
+          next = stopAtCollision(ahead, [ahead[0], ahead[1], position[2]]);
+        }
+      }
+      // Stay on the ground going down steps, but keep the height over larger drops.
+      if (grounded && sweep(next, [0, 0, -stepHeight]) < 1) {
+        next = stopAtCollision(next, offset(next, -stepHeight));
+      }
+      position = next;
+      if (!reaches(position)) break;
+    }
+    return position;
+  }
+  function horizontalHit(e, z) {
+    const ray = pointerRay(e).ray;
+    // Near-horizontal rays would fling the marker across the map.
+    if (Math.abs(ray.direction.z) < 0.05) return null;
+    return ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), new THREE.Vector3());
+  }
+  function anchorDrag(e) {
+    const position = [...drag.marker.position];
+    drag.anchor = {position, y: e.clientY, alt: e.altKey,
+      hit: e.altKey ? null : horizontalHit(e, position[2])};
+  }
+  function dragMarker(e) {
+    if (e.altKey !== drag.anchor.alt || (!e.altKey && !drag.anchor.hit)) anchorDrag(e);
+    const {position, y, hit} = drag.anchor;
+    let target = [...position];
+    if (e.altKey) {
+      const unitsPerPixel = 2*camera.position.distanceTo(new THREE.Vector3(...position)) *
+        Math.tan(THREE.MathUtils.degToRad(camera.fov/2)) / view.clientHeight;
+      target[2] = Math.round(position[2] + (y-e.clientY)*unitsPerPixel);
+    } else {
+      const current = horizontalHit(e, position[2]);
+      if (!hit || !current) return;
+      target[0] = Math.round(position[0] + current.x - hit.x);
+      target[1] = Math.round(position[1] + current.y - hit.y);
+      // Steps may have changed the height since the drag started.
+      target[2] = drag.marker.position[2];
+    }
+    if (!e.ctrlKey) target = (e.altKey ? stopAtCollision : walk)(drag.marker.position, target);
+    if (target.every((v, i) => v === drag.marker.position[i])) return;
+    waypointMove(drag.marker, target, !drag.changed);
+    drag.changed = true;
+  }
   let drag = null;
   view.addEventListener("pointerdown", e => {
     if (e.button !== 0 && e.button !== 2) return;
     drag = {x: e.clientX, y: e.clientY, button: e.button, moved: false};
+    if (e.button === 0 && !e.shiftKey && !waypointPlacementActive) {
+      const marker = pickMarker(pointerRay(e));
+      if (marker && marker.custom) {
+        drag.marker = marker;
+        drag.down = {clientX: e.clientX, clientY: e.clientY, altKey: e.altKey};
+      }
+    }
     view.setPointerCapture(e.pointerId);
   });
   view.addEventListener("pointermove", e => {
     if (!drag) return;
+    if (drag.marker) {
+      // A few pixels of slack keeps a shaky click from moving the marker.
+      if (!drag.moved && Math.hypot(e.clientX-drag.x, e.clientY-drag.y) < 4) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        chooseWaypoint(drag.marker, false);
+        updateWaypoints();
+        anchorDrag(drag.down);
+      }
+      dragMarker(e);
+      return;
+    }
     const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
     if (Math.abs(dx)+Math.abs(dy) > 0) drag.moved = true;
     drag.x = e.clientX; drag.y = e.clientY;
@@ -297,14 +463,11 @@
   view.addEventListener("pointerup", e => {
     if (!drag) return;
     if (!drag.moved && drag.button === 0) {
-      const rect = view.getBoundingClientRect();
-      const mouse = new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1);
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(mouse, camera);
-      const waypointHit = showWaypoints.checked ? ray.intersectObject(waypointPoints)[0] : null;
+      const ray = pointerRay(e);
+      const picked = pickMarker(ray);
       if (e.shiftKey) {
-        if (waypointHit && waypointHit.instanceId !== undefined) {
-          chooseWaypoint(visibleWaypoints[waypointHit.instanceId], true);
+        if (picked) {
+          chooseWaypoint(picked, true);
           updateWaypoints();
         }
         drag = null;
@@ -317,18 +480,23 @@
         return;
       }
       const hit = heat.visible ? ray.intersectObject(heat)[0] : null;
-      if (waypointHit && waypointHit.instanceId !== undefined) {
-        const marker = visibleWaypoints[waypointHit.instanceId];
-        chooseWaypoint(marker, false);
+      if (picked) {
+        chooseWaypoint(picked, false);
         updateWaypoints();
-      } else if (hit && hit.instanceId !== undefined) {
-        const c = visibleCells[hit.instanceId];
-        detail.textContent = `${c.seconds.toFixed(2)} player-seconds; mean (${c.position.map(v => v.toFixed(1)).join(", ")}); ${c.samples} intervals.`;
-      } else detail.textContent = hint;
+      } else {
+        clearWaypointSelection();
+        updateWaypoints();
+        if (hit && hit.instanceId !== undefined) {
+          const c = visibleCells[hit.instanceId];
+          detail.textContent = `${c.seconds.toFixed(2)} player-seconds; mean (${c.position.map(v => v.toFixed(1)).join(", ")}); ${c.samples} intervals.`;
+        } else detail.textContent = hint;
+      }
     }
     drag = null;
   });
   view.addEventListener("pointercancel", () => { drag = null; });
+  // Releasing Alt would otherwise focus the browser menu on Windows.
+  window.addEventListener("keyup", e => { if (e.key === "Alt" && drag && drag.marker) e.preventDefault(); });
   view.addEventListener("wheel", e => {
     e.preventDefault();
     distance = THREE.MathUtils.clamp(distance*Math.exp(e.deltaY*0.001), span*0.01, span*20);

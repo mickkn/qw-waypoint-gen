@@ -78,7 +78,10 @@
       el("path-flags").value = "";
       destinationSource = selectedWaypoint;
     }
-    if (!marker) return;
+    if (!marker) {
+      el("select-index").value = "";
+      return;
+    }
     el("select-index").value = marker.index;
     [el("x").value, el("y").value, el("z").value] = marker.position.map(String);
     el("zone").value = marker.zone;
@@ -134,6 +137,16 @@
     else status("No visible floor at that point. Try another location or cancel floor placement.");
     return true;
   };
+  // Mouse dragging; `first` records a single undo step for the whole drag.
+  waypointMove = (marker, position, first) => {
+    if (first) snapshot();
+    marker.position = position;
+    [el("x").value, el("y").value, el("z").value] = position.map(String);
+    detail.textContent = waypointDetail(marker);
+    waypointChanged();
+    if (!canvas.hidden) draw();
+    status("Marker moved. Paths are not collision-tested.");
+  };
   el("delete").addEventListener("click", () => safe(() => {
     const marker = selected();
     if (!marker.custom) fail("Entity markers cannot be deleted; their numbering is assigned by the map.");
@@ -153,6 +166,15 @@
     refresh();
     status("Marker deleted; incoming paths removed and later custom markers renumbered.");
   }));
+  window.addEventListener("keydown", e => {
+    if (e.key !== "Delete" || e.repeat || selectedWaypoint === null) return;
+    // Delete still edits text while a form field has focus.
+    const field = e.target;
+    if (field && (field.tagName === "TEXTAREA" || field.tagName === "SELECT" ||
+        field.tagName === "INPUT" && field.type !== "checkbox")) return;
+    e.preventDefault();
+    el("delete").click();
+  });
   el("undo").addEventListener("click", () => safe(() => {
     if (!history.length) fail("Nothing to undo.");
     const previous = JSON.parse(history.pop());
